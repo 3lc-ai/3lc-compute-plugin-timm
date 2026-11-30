@@ -101,7 +101,7 @@ wheels = [
 
 [[package]]
 name = "3lc-compute-plugin-timm"
-version = "0.2.7"
+version = "0.2.8"
 source = { editable = "." }
 dependencies = [
     { name = "3lc" },

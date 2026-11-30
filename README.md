@@ -54,11 +54,11 @@ export UV_INDEX_STAGING_PASSWORD="<staging index token>"
 Run the Release workflow manually for a verified build artifact. Set `publish=true` to
 upload it to the private staging index; publishing is disabled by default. Staged builds are
 pre-releases numbered `X.Y.Z.devN`, where `X.Y.Z` is the version in `pyproject.toml` and `N` is the
-workflow's run number times 100 plus the run attempt, for example `0.2.7.dev4201`; the distribution
+workflow's run number times 100 plus the run attempt, for example `0.2.8.dev4201`; the distribution
 and every plugin manifest get the same version. They sort below the `X.Y.Z` release and above earlier
 `X.Y.Z.devN` builds, and a re-run gets a version of its own. Being pre-releases, they satisfy a
 requirement only when it names a pre-release or the resolver allows pre-releases, so a consumer
-usually pins the exact build (`==0.2.7.dev4201`).
+usually pins the exact build (`==0.2.8.dev4201`).
 
 In source the plugin requires the lines it builds against (`3lc>=3.5.0.dev0`,
 `3lc-compute-plugin-sdk>=0.7.0.dev0`). Public PyPI publishing is a separate `v*` tag flow: the

@@ -52,6 +52,22 @@ export UV_INDEX_STAGING_PASSWORD="<staging index token>"
 ```
 
 Run the Release workflow manually for a verified build artifact. Set `publish=true` to
-upload it to the private staging index; publishing is disabled by default. Distribution and manifest
-versions receive the same timestamp, run and attempt suffix. Public PyPI publishing remains
-a separate `v*` tag flow.
+upload it to the private staging index; publishing is disabled by default. Staged builds are
+pre-releases numbered `X.Y.Z.devN`, where `X.Y.Z` is the version in `pyproject.toml` and `N` is the
+workflow's run number times 100 plus the run attempt, for example `0.2.7.dev4201`; the distribution
+and every plugin manifest get the same version. They sort below the `X.Y.Z` release and above earlier
+`X.Y.Z.devN` builds, and a re-run gets a version of its own. Being pre-releases, they satisfy a
+requirement only when it names a pre-release or the resolver allows pre-releases, so a consumer
+usually pins the exact build (`==0.2.7.dev4201`).
+
+In source the plugin requires the lines it builds against (`3lc>=3.5.0.dev0`,
+`3lc-compute-plugin-sdk>=0.7.0.dev0`). Public PyPI publishing is a separate `v*` tag flow: the
+release job writes the release floors (`>=3.5.0`, `>=0.7.0`) with `scripts/release_floors.py` and
+refuses to publish until those versions are released on PyPI, so release 3lc and the SDK first and
+push the plugin tag only once their PyPI uploads have finished. Right after an upload PyPI can still
+answer 404 from its cache; rerun the job then. Before tagging, drop the staging sources for 3lc and
+the SDK from `[tool.uv.sources]` and relock, so the release is tested with the released versions; the
+release job refuses a `uv.lock` that takes either from another index. After the tag, raise `version`
+in `pyproject.toml` and the plugin manifest on `main`: a staged run refuses a version that is already
+tagged, since its `X.Y.Z.devN` would sort below the release. The steps are listed at the top of
+`.github/workflows/release.yml`.

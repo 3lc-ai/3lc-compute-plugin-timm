@@ -16,7 +16,7 @@ pytest.importorskip("tlc_plugin_sdk.request")
 
 from conftest import PARAMS_0_2_6, PLUGIN_DIR, ROOT, RUN, TRAIN, TRAIN_ONLY, VAL, Table, Trainer, page_body
 from tlc_plugin_sdk.harness import PluginHarness
-from tlc_plugin_sdk.job_context import JobContext
+from tlc_plugin_sdk.job_context import JobContext, JobFailed
 from tlc_plugin_sdk.request import validate_request
 
 from tlc_plugin_timm.request import NO_MODEL, TimmRequest
@@ -411,6 +411,11 @@ def test_a_failure_in_training_fails_the_job_in_words_and_keeps_its_run_linked(
     assert harness.run_job(_dispatched(FORM))[-1]["message"] == (
         "Training failed: try again, and see the Compute Service's log if it fails again"
     )
+
+    # A failure the trainer words itself is said as it words it.
+    unreadable = "The checkpoint s3://models/gone.pt can't be read: check Pretrained Model URL"
+    trainer.failure = JobFailed(unreadable)
+    assert harness.run_job(_dispatched(FORM))[-1]["message"] == unreadable
 
 
 def test_a_stopped_training_reports_its_run_and_says_it_was_cancelled(

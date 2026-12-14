@@ -86,7 +86,7 @@ class TimmRequest(RunRequest):
     pretrained_model_url: str = Field(
         "",
         description="A checkpoint of model_name (.pt or .pth) to start from instead of timm's pretrained weights: "
-        "a path on the machine the job runs on",
+        "a path on the machine the job runs on, or a URL 3LC reads there (s3://, gs://, abfs://)",
     )
     batch: int = Field(32, ge=1, le=512, description="Images per batch")
     workers: int = Field(8, ge=0, le=32, description="Data loader processes; 0 loads in the job's own process")

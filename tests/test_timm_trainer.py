@@ -3,8 +3,9 @@
 """The trainer itself, with real torch and timm, on tables and a run faked at ``tlc``'s boundary.
 
 CI installs the plugin without its ``[timm]`` extra, so this file is skipped there; it runs in a venv that has
-torch and timm (``~/.venvs/timm-trainer``). ``tlc`` needs an API key to import, so the tables, the run and what
-the trainer writes to it are fakes: a few small images in two classes, and a run in ``tmp_path``.
+torch and timm (``~/.venvs/timm-trainer``). ``tlc`` needs an API key to import, so the tables, the run, what
+the trainer writes to it and the objects it reads through ``tlc.Url`` are fakes: a few small images in two classes,
+a run in ``tmp_path``, and a bucket in memory.
 
 The model is ``resnet18`` started from a checkpoint the test writes, never a download. Its classifier always
 answers the first class, and the learning rate is zero unless a test says otherwise, so every epoch validates
@@ -25,6 +26,7 @@ import pytest
 torch = pytest.importorskip("torch")
 timm = pytest.importorskip("timm")
 from PIL import Image  # noqa: E402  (after the skips: Pillow comes with torchvision)
+from tlc_plugin_sdk.job_context import JobFailed  # noqa: E402
 
 from tlc_plugin_timm import trainer as timm_trainer  # noqa: E402
 from tlc_plugin_timm.plan import Outcome, Plan  # noqa: E402
@@ -124,6 +126,18 @@ class World:
     found: list[tuple[str, int]] = field(default_factory=list)
     stop_after_batches: int | None = None
     refuse_runs: bool = False
+    # The objects ``tlc.Url`` reads that aren't local files, by their URLs.
+    bucket: dict[str, bytes] = field(default_factory=dict)
+
+    def url(self, value: Any) -> SimpleNamespace:
+        """``tlc.Url``: a URL as it is, and what the bucket holds there."""
+
+        def read_bytes() -> bytes:
+            if str(value) not in self.bucket:
+                raise FileNotFoundError(str(value))
+            return self.bucket[str(value)]
+
+        return SimpleNamespace(to_absolute=lambda: str(value), read_bytes=read_bytes)
 
     def init(self, **kwargs: Any) -> Run:
         self.inits.append(kwargs)
@@ -181,7 +195,7 @@ def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> World:
     tlc = ModuleType("tlc")
     vars(tlc).update(
         Table=SimpleNamespace(from_url=lambda url: made.tables[url]),
-        Url=lambda url: SimpleNamespace(to_absolute=lambda: str(url)),
+        Url=made.url,
         init=made.init,
         log=made.logged.append,
         schemas=SimpleNamespace(Float32Schema=lambda **kwargs: SimpleNamespace(**kwargs)),
@@ -333,6 +347,34 @@ def test_collect_refuses_a_checkpoint_for_another_class_count(world: World, tmp_
     with pytest.raises(RuntimeError, match=r"size mismatch for fc\.weight"):
         _collect(world, tmp_path, pretrained_model_url=_checkpoint(tmp_path, classes=5))
     assert world.inits == []
+
+
+BUCKET_CHECKPOINT = "s3://models/pets/resnet18.pt"
+
+
+def test_a_checkpoint_in_a_bucket_is_read_through_3lc(world: World, tmp_path: Path) -> None:
+    # torch.load can't open a URL: the checkpoint is what 3LC reads there. Its classifier answers a third class no
+    # row has, so every epoch validates at 0%: the weights are the bucket's.
+    for table in world.tables.values():
+        table.value_map = {**CLASSES, 2: "bird"}
+    world.bucket[BUCKET_CHECKPOINT] = Path(_checkpoint(tmp_path, classes=3, answer=2)).read_bytes()
+    _train(world, tmp_path, epochs=1, pretrained_model_url=BUCKET_CHECKPOINT)
+
+    assert [f"Loading pretrained weights from: {BUCKET_CHECKPOINT}", "Loaded pretrained weights successfully"] == [
+        line for line in world.status if "pretrained weights" in line
+    ]
+    assert [metrics["val_acc"] for metrics in world.ends()] == [0.0]
+    assert world.run.statuses == ["collecting", "completed"]
+
+
+def test_a_checkpoint_3lc_cannot_read_fails_the_job_in_the_plugins_words(world: World, tmp_path: Path) -> None:
+    missing = "s3://models/pets/gone.pt"
+    with pytest.raises(JobFailed) as failed:
+        _collect(world, tmp_path, pretrained_model_url=missing)
+    assert str(failed.value) == (
+        f"The checkpoint {missing} can't be read: check Pretrained Model URL, and that this worker can read it"
+    )
+    assert world.inits == [], "before any run is made"
 
 
 def test_a_run_that_cannot_be_made_fails_before_training(world: World, tmp_path: Path) -> None:

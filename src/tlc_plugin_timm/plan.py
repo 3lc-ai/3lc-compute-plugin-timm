@@ -14,6 +14,7 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from tlc_plugin_sdk.job_context import JobFailed
 from tlc_plugin_sdk.request import TRY_AGAIN, Checked, RequestProblems
 from tlc_plugin_sdk.shared.tables import open_table, table_label
 from tlc_plugin_sdk.shared.url_utils import name_of
@@ -105,7 +106,8 @@ class Plan:
         """Train or collect as planned, reporting through ``ctx`` as the trainer goes.
 
         The run is the job's result and its ``run`` output as soon as the trainer makes it. A failure says what the
-        run kept, then fails the job with a sentence; a stop says what the run kept. A job that ends records on the
+        run kept, then fails the job with a sentence, the trainer's own when it has one (``JobFailed``); a stop says
+        what the run kept. A job that ends records on the
         run the request it ran (``3LC/form``), with the tables' resolved revisions.
         """
         from tlc_plugin_sdk.shared.naming import generate_name
@@ -122,6 +124,8 @@ class Plan:
             logger.exception("%s failed", self.doing)
             if report.run is not None:
                 ctx.output("summary", self.summary(report, failed=True))
+            if isinstance(error, JobFailed):
+                ctx.fail(str(error))
             if "out of memory" in str(error).lower():
                 ctx.fail(f"{self.doing} ran out of memory: {SMALLER}")
             ctx.fail(f"{self.doing} failed: {TRY_AGAIN}")

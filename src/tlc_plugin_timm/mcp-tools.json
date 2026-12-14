@@ -39,7 +39,7 @@
           },
           "pretrained_model_url": {
             "default": "",
-            "description": "A checkpoint of model_name (.pt or .pth) to start from instead of timm's pretrained weights: a path on the machine the job runs on",
+            "description": "A checkpoint of model_name (.pt or .pth) to start from instead of timm's pretrained weights: a path on the machine the job runs on, or a URL 3LC reads there (s3://, gs://, abfs://)",
             "type": "string"
           },
           "batch": {

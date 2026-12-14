@@ -143,6 +143,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   classifier had another class count than the table failed the load with a size mismatch. Training now
   keeps the rest of the checkpoint and starts a new classifier, and says so in the job's log. Collection
   still needs a checkpoint for the table's classes.
+- **A Pretrained Model URL in a bucket loads.** A checkpoint at an `s3://`, `gs://` or `abfs://` URL, or
+  anywhere else that isn't a file on the worker, reached the loader as a URL and failed the job. The job
+  now reads it as 3LC reads tables, and one it can't read fails the job with "The checkpoint … can't be
+  read: check Pretrained Model URL, and that this worker can read it".
 - **Auto Augment "TrivialAugment" trains.** Every training job with it failed at setup with "Unknown AA
   policy trivialaugment": timm has no such policy. The job now augments with torchvision's
   TrivialAugment, in the place timm gives its own policies.

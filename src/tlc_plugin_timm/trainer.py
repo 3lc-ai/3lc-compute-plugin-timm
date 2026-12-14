@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import copy
 import gc
+import io
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -16,6 +17,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F  # noqa: N812  (PyTorch's conventional alias)
+from tlc_plugin_sdk.job_context import JobFailed
 from tlc_plugin_sdk.shared.url_utils import normalize_url
 from torch.utils.data import DataLoader, Dataset
 
@@ -125,7 +127,6 @@ def _model(plan: Plan, on_status: Callable[[str], None], *, training: bool) -> n
     would predict with a classifier never trained, fails as the load does.
     """
     import timm
-    import tlc
 
     request = plan.request
     on_status(f"Creating model: {request.model_name} (num_classes={plan.num_classes})")
@@ -135,15 +136,9 @@ def _model(plan: Plan, on_status: Callable[[str], None], *, training: bool) -> n
     if not checkpoint:
         return timm.create_model(request.model_name, pretrained=True, num_classes=plan.num_classes)
     on_status(f"Loading pretrained weights from: {checkpoint}")
-    path = checkpoint
-    try:
-        resolved = str(tlc.Url(checkpoint).to_absolute())
-        if Path(resolved).exists():
-            path = resolved
-    except Exception:
-        logger.debug("Could not resolve %s as a 3LC URL", checkpoint, exc_info=True)
+    source = _checkpoint_source(checkpoint)
     model = timm.create_model(request.model_name, pretrained=False, num_classes=plan.num_classes)
-    state = torch.load(path, map_location="cpu", weights_only=True)
+    state = torch.load(source, map_location="cpu", weights_only=True)
     # A raw state dict, or one wrapped by the program that saved it.
     if "state_dict" in state:
         state = state["state_dict"]
@@ -154,6 +149,31 @@ def _model(plan: Plan, on_status: Callable[[str], None], *, training: bool) -> n
     model.load_state_dict(state, strict=False)
     on_status("Loaded pretrained weights successfully")
     return model
+
+
+def _checkpoint_source(checkpoint: str) -> str | io.BytesIO:
+    """What ``torch.load`` reads the checkpoint from: a local file by its path; anything else 3LC reads (a bucket, an
+    alias to one, a URL) as the bytes 3LC reads there.
+
+    Raises:
+        JobFailed: When 3LC can't read it, in the plugin's words; the log has the cause.
+
+    """
+    import tlc
+
+    try:
+        resolved = str(tlc.Url(checkpoint).to_absolute())
+    except Exception:
+        logger.debug("Could not resolve %s as a 3LC URL", checkpoint, exc_info=True)
+        resolved = checkpoint
+    if Path(resolved).is_file():
+        return resolved
+    try:
+        return io.BytesIO(tlc.Url(checkpoint).read_bytes())
+    except Exception as error:
+        logger.warning("Could not read the checkpoint %s", checkpoint, exc_info=True)
+        msg = f"The checkpoint {checkpoint} can't be read: check Pretrained Model URL, and that this worker can read it"
+        raise JobFailed(msg) from error
 
 
 def _init_run(plan: Plan, run_name: str, root_url: str, doing: str, callbacks: dict[str, Any]) -> Any:

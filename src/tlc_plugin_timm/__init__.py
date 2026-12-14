@@ -208,10 +208,15 @@ class TimmPlugin(ComputePlugin):
                 },
             )
 
-            # Generic panel — percent + label only (no epoch/loss/phase leakage).
+            # Generic panel — percent + label only (no epoch/loss/phase leakage). The bar follows the
+            # training batches; validation counts its own batches from 0 to 1, so it holds the bar at
+            # the epoch's end and names itself in the label.
+            phase = metrics.get("phase")
             progress_raw: dict[str, Any] = {
                 "epoch": epoch,
                 "total_epochs": total_epochs,
+                "batch_frac": metrics.get("batch_frac", 1.0) if phase == "train" else 1.0,
+                "phase": "Validating" if phase == "val" else "",
                 "metrics": merged,
                 "timing": timing,
             }

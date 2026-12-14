@@ -84,6 +84,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A training job's progress moves within each epoch.** The job card's bar stood at the start of an
+  epoch until the next one began; it now follows the training batches, and while the epoch's
+  validation runs its label ends in "Validating".
 - **A run no longer sends the previous table's task and columns.** When the train table changed, the
   task and the image and label columns detected for the table before stayed in the form until
   detection answered, and for good when it failed, so a run started meanwhile read the new table by

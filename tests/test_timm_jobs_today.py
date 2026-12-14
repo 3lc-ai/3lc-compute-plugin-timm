@@ -125,10 +125,17 @@ def test_todays_page_body_trains_on_its_tables(harness: PluginHarness, trainer: 
     assert trainer.aliases == {}
 
     assert [event["run_url"] for event in _of(events, "result")] == [RUN]
-    # Each training batch, validation batch and epoch end counts at the epoch's start.
+    # The bar follows the training batches; validation, which counts its own batches, holds it at the epoch's
+    # end and says so.
     assert _progress(events) == [
-        *[(0.0, "Epoch 1/2")] * 4,
-        *[(50.0, "Epoch 2/2")] * 4,
+        (25.0, "Epoch 1/2"),
+        (50.0, "Epoch 1/2"),
+        (50.0, "Epoch 1/2 · Validating"),
+        (50.0, "Epoch 1/2"),
+        (75.0, "Epoch 2/2"),
+        (100.0, "Epoch 2/2"),
+        (100.0, "Epoch 2/2 · Validating"),
+        (100.0, "Epoch 2/2"),
         (100.0, "Collecting metrics"),
         (100.0, "Done"),
     ]
@@ -305,7 +312,7 @@ def test_a_stopped_training_reports_its_run_and_says_it_was_cancelled(
     harness.plugin.run_job(JobContext("job-1", body, tmp_path, sink=events.append, cancel_event=cancel))
 
     assert [event["run_url"] for event in _of(events, "result")] == [RUN]
-    assert _progress(events) == [(0.0, "Epoch 1/2")]
+    assert _progress(events) == [(25.0, "Epoch 1/2")]
     assert _custom(events, "job_status")[-2:] == [
         _status("Training stopped at epoch 1/2"),
         {"job_id": "job-1", "status": "cancelled", "message": "Job cancelled"},

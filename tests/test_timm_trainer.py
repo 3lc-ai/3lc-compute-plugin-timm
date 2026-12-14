@@ -374,7 +374,7 @@ def test_plateau_warms_up_then_holds_the_rate_while_the_loss_has_not_stalled(wor
 
 def test_plateau_cuts_the_rate_once_the_validation_loss_stalls() -> None:
     optimizer = torch.optim.SGD([torch.nn.Parameter(torch.zeros(1))], lr=0.1)
-    scheduler = timm_trainer._create_scheduler(optimizer, "plateau", epochs=30, warmup_epochs=0, steps_per_epoch=1)
+    scheduler = timm_trainer._create_scheduler(optimizer, "plateau", epochs=30, warmup_epochs=0)
 
     # The first loss is the best so far; the rate holds while no epoch beats it for the patience's epochs.
     for _ in range(1 + timm_trainer.PLATEAU_PATIENCE):

@@ -518,8 +518,9 @@ def train(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, A
             except Exception:
                 pass
 
-        # Track best model
-        if val_acc > best_val_acc:
+        # The best epoch is the first with the highest validation accuracy, 0% included, so every run that
+        # validates an epoch keeps a model.
+        if best_model_state is None or val_acc > best_val_acc:
             best_val_acc = val_acc
             best_model_state = {k: v.cpu().clone() for k, v in model.state_dict().items()}
             best_epoch = epoch

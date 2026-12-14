@@ -84,6 +84,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A training run that never validates above 0% keeps a model.** The best epoch had to beat 0%, so such
+  a run restored nothing, tagged the collection after training as epoch 0 and saved no model to the run.
+  The best epoch is now the first with the highest validation accuracy, 0% included.
 - **Training fine-tunes a checkpoint made for another number of classes.** A Pretrained Model URL whose
   classifier had another class count than the table failed the load with a size mismatch. Training now
   keeps the rest of the checkpoint and starts a new classifier, and says so in the job's log. Collection

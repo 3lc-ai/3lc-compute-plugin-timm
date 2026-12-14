@@ -397,21 +397,20 @@ def test_a_checkpoint_for_another_class_count_trains_a_new_classifier(world: Wor
     assert world.run.statuses == ["collecting", "completed"]
 
 
-def test_a_run_that_never_validates_above_zero_has_no_best_epoch(world: World, tmp_path: Path) -> None:
+def test_a_run_that_never_validates_above_zero_keeps_its_first_epoch(world: World, tmp_path: Path) -> None:
     # A third class no row has, which the classifier always answers: every epoch validates at 0%. The best epoch
-    # has to beat 0%, so there is none: nothing is restored, the pass after training is tagged epoch 0, and no
-    # model is saved to the run.
+    # is the first with the highest accuracy, 0% too.
     for table in world.tables.values():
         table.value_map = {**CLASSES, 2: "bird"}
     result = _train(world, tmp_path, pretrained_model_url=_checkpoint(tmp_path, classes=3, answer=2))
 
     run = world.run
     assert [metrics["val_acc"] for metrics in world.ends()] == [0.0, 0.0]
-    assert result["final_metrics"] == {"best_val_acc": 0.0, "best_epoch": 0}
-    assert [metrics["constants"] for metrics in run.metrics] == [{"epoch": 0}] * 2
+    assert result["final_metrics"] == {"best_val_acc": 0.0, "best_epoch": 1}
+    assert "Restored best model from epoch 1 (val_acc=0.00%)" in world.status
+    assert [metrics["constants"] for metrics in run.metrics] == [{"epoch": 1}] * 2
     assert run.statuses == ["collecting", "completed"]
-    assert not any(line.startswith("Restored best model") for line in world.status)
-    assert not (Path(run.url) / "model").exists()
+    assert (Path(run.url) / "model" / "best_model.pt").is_file()
 
 
 def test_labels_without_a_value_map_count_classes_from_the_largest_label(world: World, tmp_path: Path) -> None:

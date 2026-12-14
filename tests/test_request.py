@@ -1,10 +1,11 @@
 # Copyright 2026 3LC Inc.
 # SPDX-License-Identifier: Apache-2.0
-"""The request a timm job runs with: its defaults and rules, the bodies Compute dispatches from today's page, and
-its title."""
+"""The request a timm job runs with: its defaults and rules, the bodies Compute dispatches from today's page, its
+title, and the tool made from it."""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any, get_args
 
@@ -12,7 +13,8 @@ import pytest
 
 pytest.importorskip("tlc_plugin_sdk.request")
 
-from conftest import PAGE_PARAMS, ROOT, TRAIN, VAL
+from conftest import PAGE_PARAMS, PLUGIN_DIR, ROOT, TRAIN, VAL
+from tlc_plugin_sdk.mcp import request_tool, stale_tools
 from tlc_plugin_sdk.request import RequestProblems, validate_request
 
 from tlc_plugin_timm.request import RENAMED, TimmRequest, form_values
@@ -274,3 +276,24 @@ def test_the_title_starts_with_the_name_of_the_preset_the_form_came_from(
     saved = config_store.config_store().save_config(TimmConfig(name="Pets baseline"))
     assert _request(config_id=saved.id).title() == "Pets baseline · pets/train · resnet18"
     assert _request(config_id="gone").title() == "pets/train · resnet18"
+
+
+def test_the_tool_file_is_the_request_model_s() -> None:
+    assert stale_tools(PLUGIN_DIR) is None
+
+
+def test_the_tool_describes_each_mode_and_names_its_output() -> None:
+    description = re.sub(r"\s+", " ", TimmRequest.__doc__ or "")
+    assert all(f"{mode} " in description for mode in get_args(TimmRequest.model_fields["mode"].annotation))
+    assert "`run`" in description
+    assert set(TimmRequest.outputs) == {"run"}
+
+
+def test_the_tool_is_one_compute_makes_a_trainer_s_three_tools_of() -> None:
+    # Compute adds an ``execution`` argument to a training plugin's tool, and the data plan and preparation tools
+    # named after it, which a field of that name would clash with.
+    tool = request_tool(TimmRequest)
+    assert tool.name == "train_timm"
+    assert "execution" not in tool.inputSchema["properties"]
+    assert len(f"{tool.name}_prepare_data") <= 64
+    assert tool.inputSchema["required"] == ["train_table_url", "model_name"]

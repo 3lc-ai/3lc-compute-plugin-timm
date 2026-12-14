@@ -46,3 +46,7 @@ data_inputs = [
     "project_config.val_table_url",
     "project_config.params.pretrained_model_url",
 ]
+
+[mcp]
+# Written from TimmRequest by `python -m tlc_plugin_sdk.mcp src/tlc_plugin_timm`; a test keeps it current.
+tools = "mcp-tools.json"

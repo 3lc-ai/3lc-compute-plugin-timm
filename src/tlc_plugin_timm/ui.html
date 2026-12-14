@@ -1197,7 +1197,13 @@ function tmStartTraining() {
       tmShowCurrentJob(trainResp.job_id, _tmJobLabel(config));
       _tmTrackJob(trainResp.job_id);
     })
-    .catch(function(e) { _tmSubmitting = false; tmGate(); tmLog("Error starting: " + e); });
+    .catch(function(e) {
+      // A run the job's check refuses is answered with its sentences, one per field, which the Hub hands on as
+      // the error's message.
+      _tmSubmitting = false;
+      tmGate();
+      tmLog("Not started: " + ((e && e.message) || e));
+    });
 }
 
 function tmStopCurrentJob() {
@@ -1218,9 +1224,10 @@ function tmSwapUrls() {
 }
 
 // /run answers {status, provisioning} instead of a job while the plugin's
-// environment is still being built (or its last build failed) — say so, rather
-// than tracking an undefined job id.
+// environment is still being built (or its last build failed), and {detail} when
+// the job's check refuses the run — say so, rather than tracking an undefined job id.
 function _tmNotStartedMessage(resp) {
+  if (resp.detail) return "Not started: " + resp.detail;
   var prov = resp.provisioning || {};
   var state = prov.state || resp.status || "unknown";
   if (state === "failed") {

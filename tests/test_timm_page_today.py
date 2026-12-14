@@ -1,7 +1,8 @@
 # Copyright 2026 3LC Inc.
 # SPDX-License-Identifier: Apache-2.0
 """The page in a browser, on the packaged runtime: what it shows for a table with labels, one without, and one it
-cannot use; its model picker; the presets it lists and saves; and the body Start posts to /run in each mode."""
+cannot use; its model picker; the presets it lists and saves; the body Start posts to /run in each mode, and what it
+says when Compute refuses the start."""
 
 from __future__ import annotations
 
@@ -283,6 +284,46 @@ def test_a_project_typed_after_the_table_goes_to_the_top_of_the_body(page: Plugi
     # A name typed in the picker is sent as typed, with its input size as the Image Size.
     assert started["project_config"]["model_name"] == "resnet50"
     assert started["project_config"]["params"]["image_size"] == "256"
+
+
+# The Hub's answer to a start Compute refuses: Compute's 400 carries the job's check's sentences, one
+# "field: message" per line, as its detail, and the Hub rejects the page's request with the detail as the message.
+REFUSE_RUNS = """detail => {
+  const answer = hubPort.onmessage;
+  window.refused = [];
+  hubPort.onmessage = message => {
+    const data = message.data;
+    const run = data.method === 'compute.request' && String(data.args[0]).split('?')[0].endsWith('/run');
+    if (data.type === 'call' && run) {
+      refused.push(JSON.parse(data.args[1].body));
+      const error = {code: 'http', message: detail, status: 400, statusText: 'Bad Request'};
+      hubPort.postMessage({v: 1, type: 'reply', id: data.id, ok: false, error});
+      return;
+    }
+    return answer(message);
+  };
+}"""
+
+
+def test_a_start_compute_refuses_shows_its_sentences_and_can_be_pressed_again(page: PluginPage) -> None:
+    refusal = "batch: The training table has 48 rows to train on, fewer than one batch: lower Batch to 48 or less"
+    page.hub.evaluate(REFUSE_RUNS, refusal)
+    _choose(page, TRAIN, "classification")
+    _pick_model(page, "resnet18.a1_in1k")
+    page.set("#tm-batch", "64")
+    page.set("#tm-run-name", "first")
+
+    page.frame.click("#tm-train-btn")
+    page.frame.wait_for_function("() => document.getElementById('tm-log').textContent.includes('Not started')")
+    assert page.frame.evaluate("() => document.getElementById('tm-log').textContent").endswith(
+        f"Not started: {refusal}"
+    )
+    (refused,) = page.hub.evaluate("refused")
+    assert refused["project_config"]["params"]["batch_size"] == "64"
+    # Nothing started: Run Name is kept, and Start is ready for the corrected form.
+    assert page.started() == []
+    assert page.frame.evaluate("() => document.getElementById('tm-run-name').value") == "first"
+    assert _shown(page)["start"] == [False, "", START, ""]
 
 
 def test_a_typed_model_name_gets_its_info_as_a_picked_one_does(page: PluginPage) -> None:

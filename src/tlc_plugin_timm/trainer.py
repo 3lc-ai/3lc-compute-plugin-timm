@@ -108,6 +108,7 @@ def train(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, A
     import timm
     import timm.data
     import tlc
+    import torchvision.transforms
 
     on_epoch = callbacks.get("on_epoch", lambda *a: None)
     on_status = callbacks.get("on_status", lambda m: None)
@@ -240,14 +241,25 @@ def train(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, A
     data_config = timm.data.resolve_data_config(model.pretrained_cfg)
     data_config["input_size"] = (3, image_size, image_size)
 
+    # timm's transforms have no TrivialAugment policy, so torchvision's takes the place timm gives its own
+    # policies: after the crop and flip, before the tensor steps, and with no colour jitter.
+    trivial_augment = auto_augment == "trivialaugment"
     train_transform = timm.data.create_transform(
         **data_config,
         is_training=True,
-        auto_augment=auto_augment or None,
+        auto_augment=None if trivial_augment else auto_augment or None,
         re_prob=reprob,
         hflip=0.5 if hflip else 0.0,
-        color_jitter=0.4 if color_jitter else 0.0,
+        color_jitter=0.4 if color_jitter and not trivial_augment else 0.0,
+        separate=trivial_augment,
     )
+    if trivial_augment:
+        crop_and_flip, _, tensor_steps = train_transform
+        train_transform = torchvision.transforms.Compose([
+            crop_and_flip,
+            torchvision.transforms.TrivialAugmentWide(),
+            tensor_steps,
+        ])
     val_transform = timm.data.create_transform(**data_config, is_training=False)
 
     on_status(f"Transforms: train={train_transform.__class__.__name__}, image_size={image_size}")

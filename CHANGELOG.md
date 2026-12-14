@@ -84,6 +84,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Auto Augment "TrivialAugment" trains.** Every training job with it failed at setup with "Unknown AA
+  policy trivialaugment": timm has no such policy. The job now augments with torchvision's
+  TrivialAugment, in the place timm gives its own policies.
 - **Scheduler "Plateau" schedules the learning rate.** It trained at the full rate throughout, without
   its warmup. It now warms up like the other schedules, then cuts the rate tenfold once the validation
   loss has not fallen for 10 epochs.

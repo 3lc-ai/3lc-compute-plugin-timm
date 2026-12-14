@@ -39,6 +39,7 @@ class Table:
     url: str
     rows: list[dict[str, Any]]
     value_map: dict[int, str] = field(default_factory=lambda: dict(CLASSES))
+    views: list[View] = field(default_factory=list)
 
     def __len__(self) -> int:
         return len(self.rows)
@@ -50,7 +51,8 @@ class Table:
         return SimpleNamespace(to_pylist=lambda: [row[column] for row in self.rows])
 
     def with_transform(self, transform: Any) -> View:
-        return View(self, transform)
+        self.views.append(View(self, transform))
+        return self.views[-1]
 
     @property
     def rows_schema(self) -> Any:
@@ -372,6 +374,16 @@ def test_plateau_cuts_the_rate_once_the_validation_loss_stalls() -> None:
     assert optimizer.param_groups[0]["lr"] == 0.1
     scheduler.step(1.0)
     assert optimizer.param_groups[0]["lr"] == pytest.approx(0.1 * timm_trainer.PLATEAU_FACTOR)
+
+
+def test_trivialaugment_trains_with_torchvisions_policy(world: World, tmp_path: Path) -> None:
+    result = _train(world, tmp_path, epochs="1", auto_augment="trivialaugment")
+
+    assert result["final_metrics"] == {"best_val_acc": 50.0, "best_epoch": 1}
+    assert world.run.statuses == ["collecting", "completed"]
+    # The training view's transform: the crop and flip, the policy, then the tensor steps.
+    stages = world.tables[TRAIN].views[0].transform.transform.transforms
+    assert [type(stage).__name__ for stage in stages] == ["Compose", "TrivialAugmentWide", "Compose"]
 
 
 def test_labels_without_a_value_map_count_classes_from_the_largest_label(world: World, tmp_path: Path) -> None:

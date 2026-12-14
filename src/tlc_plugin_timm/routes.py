@@ -13,6 +13,7 @@ touch the config store and the ``tlc`` SDK, which block.
 
 from __future__ import annotations
 
+import dataclasses
 from typing import TYPE_CHECKING, Any
 
 from litestar import get, post
@@ -28,45 +29,9 @@ if TYPE_CHECKING:
 
 
 def _config_from_body(data: dict[str, Any]) -> TimmConfig:
-    """Build a TimmConfig from a create/update request body."""
-    return TimmConfig(
-        id=data.get("id", ""),
-        name=data.get("name", "Untitled"),
-        run_name=data.get("run_name", ""),
-        project_name=data.get("project_name", ""),
-        model_name=data.get("model_name", ""),
-        task_type=data.get("task_type", ""),
-        train_table_url=data.get("train_table_url", ""),
-        val_table_url=data.get("val_table_url", ""),
-        use_latest=data.get("use_latest", False),
-        mode=data.get("mode", "train"),
-        image_column=data.get("image_column", ""),
-        label_column=data.get("label_column", ""),
-        params=data.get("params", {}),
-        created=data.get("created", ""),
-        last_run=data.get("last_run"),
-    )
-
-
-def _config_to_dict(c: TimmConfig) -> dict[str, Any]:
-    """Serialise a TimmConfig for JSON responses."""
-    return {
-        "id": c.id,
-        "name": c.name,
-        "run_name": c.run_name,
-        "project_name": c.project_name,
-        "model_name": c.model_name,
-        "task_type": c.task_type,
-        "train_table_url": c.train_table_url,
-        "val_table_url": c.val_table_url,
-        "use_latest": c.use_latest,
-        "mode": c.mode,
-        "image_column": c.image_column,
-        "label_column": c.label_column,
-        "params": c.params,
-        "created": c.created,
-        "last_run": c.last_run,
-    }
+    """A preset from a save's body: the preset's fields it has, the defaults for the others, "Untitled" unnamed."""
+    known = {field.name for field in dataclasses.fields(TimmConfig)}
+    return TimmConfig(**{"name": "Untitled", **{key: value for key, value in data.items() if key in known}})
 
 
 def get_route_handlers() -> list[BaseRouteHandler]:
@@ -89,7 +54,7 @@ def get_route_handlers() -> list[BaseRouteHandler]:
 
     @get("/configs", sync_to_thread=True)
     def list_configs() -> list[dict[str, Any]]:
-        return [_config_to_dict(c) for c in config_store().list_configs()]
+        return [dataclasses.asdict(c) for c in config_store().list_configs()]
 
     @post("/configs", status_code=200, sync_to_thread=True)
     def save_config(data: dict[str, Any]) -> dict[str, Any]:

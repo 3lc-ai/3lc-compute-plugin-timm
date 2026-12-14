@@ -386,6 +386,17 @@ def test_trivialaugment_trains_with_torchvisions_policy(world: World, tmp_path: 
     assert [type(stage).__name__ for stage in stages] == ["Compose", "TrivialAugmentWide", "Compose"]
 
 
+def test_a_checkpoint_for_another_class_count_trains_a_new_classifier(world: World, tmp_path: Path) -> None:
+    _train(world, tmp_path, epochs="1", pretrained_model_url=_checkpoint(tmp_path, classes=5))
+
+    # The new classifier starts from random weights, so what it scores varies; that the epoch ran is the point.
+    assert "The checkpoint's classifier has another class count: training a new one (fc.weight, fc.bias)" in (
+        world.status
+    )
+    assert len(world.ends()) == 1
+    assert world.run.statuses == ["collecting", "completed"]
+
+
 def test_labels_without_a_value_map_count_classes_from_the_largest_label(world: World, tmp_path: Path) -> None:
     for table in world.tables.values():
         table.value_map = {}

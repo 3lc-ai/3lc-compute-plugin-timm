@@ -84,6 +84,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Training fine-tunes a checkpoint made for another number of classes.** A Pretrained Model URL whose
+  classifier had another class count than the table failed the load with a size mismatch. Training now
+  keeps the rest of the checkpoint and starts a new classifier, and says so in the job's log. Collection
+  still needs a checkpoint for the table's classes.
 - **Auto Augment "TrivialAugment" trains.** Every training job with it failed at setup with "Unknown AA
   policy trivialaugment": timm has no such policy. The job now augments with torchvision's
   TrivialAugment, in the place timm gives its own policies.

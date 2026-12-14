@@ -225,7 +225,7 @@ def train(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, A
             state = state["state_dict"]
         elif "model" in state:
             state = state["model"]
-        model.load_state_dict(state, strict=False)
+        model.load_state_dict(_without_mismatched_classifier(model, state, on_status), strict=False)
         on_status("Loaded pretrained weights successfully")
     else:
         model = timm.create_model(
@@ -627,6 +627,30 @@ def train(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, A
             "best_epoch": best_epoch,
         },
     }
+
+
+def _without_mismatched_classifier(
+    model: nn.Module, state: dict[str, Any], on_status: Callable[[str], None]
+) -> dict[str, Any]:
+    """The checkpoint's weights without its classifier's when their shapes differ from the model's.
+
+    A checkpoint trained on another number of classes then fine-tunes with a new classifier. Any other weight
+    whose shape differs still fails the load.
+    """
+    classifier = model.pretrained_cfg.get("classifier") or ()
+    prefixes = (classifier,) if isinstance(classifier, str) else tuple(classifier)
+    shapes = {key: value.shape for key, value in model.state_dict().items()}
+    dropped = [
+        key
+        for key, value in state.items()
+        if key in shapes
+        and getattr(value, "shape", shapes[key]) != shapes[key]
+        and any(key.startswith(f"{prefix}.") for prefix in prefixes)
+    ]
+    if not dropped:
+        return state
+    on_status(f"The checkpoint's classifier has another class count: training a new one ({', '.join(dropped)})")
+    return {key: value for key, value in state.items() if key not in dropped}
 
 
 def collect(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, Any]) -> dict[str, Any]:

@@ -16,9 +16,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from litestar import Request, Response, get, post
+from litestar.exceptions import ValidationException
 from litestar.params import FromPath
 
-from tlc_plugin_timm.config_store import TimmConfig, config_store
+from tlc_plugin_timm.config_store import PRESET_ID, TimmConfig, config_store
 from tlc_plugin_timm.model_registry import get_model_info, list_models
 from tlc_plugin_timm.task_detection import detect_task
 
@@ -94,7 +95,11 @@ def get_route_handlers() -> list[BaseRouteHandler]:
 
     @post("/configs", status_code=200, sync_to_thread=True)
     def save_config(data: dict[str, Any]) -> dict[str, Any]:
-        config = config_store().save_config(_config_from_body(data))
+        config = _config_from_body(data)
+        if config.id and not PRESET_ID.fullmatch(str(config.id)):
+            msg = "A preset's id is letters, digits, '_' and '-'"
+            raise ValidationException(msg)
+        config = config_store().save_config(config)
         return {"id": config.id, "created": config.created}
 
     @get("/configs/{config_id:str}", sync_to_thread=True)

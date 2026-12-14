@@ -9,11 +9,16 @@ module only declares the plugin's config schema and a store factory.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from tlc_plugin_sdk.shared.config_store import PluginConfigStore
+
+#: A saved preset's id: the name of its file in the store, so it names no file outside it. The store takes
+#: any id as a file name, so the routes and the job check it first.
+PRESET_ID = re.compile(r"[\w-]+")
 
 
 @dataclass

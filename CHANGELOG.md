@@ -87,6 +87,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A training job's progress moves within each epoch.** The job card's bar stood at the start of an
   epoch until the next one began; it now follows the training batches, and while the epoch's
   validation runs its label ends in "Validating".
+- **A preset's id names a file in the preset store and nowhere else.** Saving a preset under an id with
+  `/` or `..` wrote its file outside the store, and a job given such an id read its settings from
+  there, or stamped its last run by saving what of the file fitted as a timm preset. The save is
+  refused (400), and the job reads and writes no such file: "Config not found" when it has no
+  inline settings.
 - **A run no longer sends the previous table's task and columns.** When the train table changed, the
   task and the image and label columns detected for the table before stayed in the form until
   detection answered, and for good when it failed, so a run started meanwhile read the new table by

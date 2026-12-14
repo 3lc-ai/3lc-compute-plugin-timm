@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """timm plugin — sidebar plugin for image classification training with timm models.
 
-Job execution uses the unified ``run_job(ctx)`` contract: the host JobManager owns
-the queue / cancel / generic progress, while this plugin emits its own ``/timm``
-SocketIO events (``job_status`` / ``epoch_progress``) via ``ctx.emit`` for its
-embedded UI's rich training view. The job *outcome* is generic: the run URL is
-reported with ``ctx.result`` and failures by raising (``ctx.fail`` for validation),
-so the terminal ``job_update`` carries ``run_url`` / ``error`` and the fragment reads
-them through ``PluginJobs.track``. ``ctx.params`` carries the ``config_id``; the
-config store resolves it to the frozen training params, exactly as the old runner did.
+Jobs run through ``run_job(ctx)``: the host's job manager owns the queue, stopping and
+the generic progress, while this plugin emits its own ``/timm`` SocketIO events
+(``job_status`` / ``epoch_progress``) via ``ctx.emit`` for its page's training view.
+The job's outcome is generic: the run URL is reported with ``ctx.result`` and failures
+by raising (``ctx.fail`` for a body without settings), so the terminal ``job_update``
+carries ``run_url`` / ``error`` and the page reads them through ``PluginJobs.track``.
+The run body carries the settings inline in ``project_config``; a ``config_id`` alone
+is read from the preset store.
 """
 
 from __future__ import annotations
@@ -80,11 +80,11 @@ class TimmPlugin(ComputePlugin):
     def run_job(self, ctx: JobContext) -> None:
         """Run a timm training or collection job against a host-provided context.
 
-        Reproduces the old runner's ``_execute_job`` setup: ``ctx.params`` carries a
-        ``config_id`` which is resolved against the config store to the frozen
-        training params, ``.latest()`` table URLs are resolved when requested, and
-        the 3LC project / run name are auto-derived. Train-vs-collect is selected by
-        the config's ``mode`` (``train`` | ``collect``), exactly as before.
+        The settings come inline in ``project_config``, or from the preset store by
+        ``config_id`` when the body has none. ``.latest()`` table URLs are resolved when
+        requested, an empty 3LC project is the train table's and an empty run name is
+        generated, and the settings' ``mode`` (``train`` | ``collect``) picks the
+        trainer's function.
 
         Driven entirely by ``ctx``: ``ctx.progress`` / ``ctx.log`` feed the generic
         Queue & Progress panel (percent + label only — no training-specific fields)
@@ -95,9 +95,8 @@ class TimmPlugin(ComputePlugin):
         ``error``. Cancellation is cooperative via ``ctx.cancelled``.
 
         Args:
-            ctx: Host-provided job context. ``ctx.params`` carries ``config_id`` (and
-                optionally already-resolved config params, which override the stored
-                config's params).
+            ctx: Host-provided job context. ``ctx.params`` carries ``project_config``,
+                ``config_id`` or both.
 
         """
         import time
@@ -109,10 +108,10 @@ class TimmPlugin(ComputePlugin):
         params_in = ctx.params
         config_id = str(params_in.get("config_id", "") or "").strip()
 
-        # Resolve the frozen config. An inline ``project_config`` wins: a remote worker
-        # on a GPU node has no controller-local store, so the run body must be
-        # self-contained (SDK guide, "Run-body conventions for remote workers"). The
-        # store lookup stays as the fallback for older fragments / direct API calls.
+        # An inline ``project_config`` wins: a remote worker on a GPU node has no
+        # controller-local store, so the run body must be self-contained (SDK guide,
+        # "Run-body conventions for remote workers"). The store serves a body that
+        # names only a ``config_id``.
         config = _config_from_inline(params_in.get("project_config"), log=ctx.log)
         if config is None and PRESET_ID.fullmatch(config_id):
             config = config_store().get_config(config_id)
@@ -158,7 +157,7 @@ class TimmPlugin(ComputePlugin):
 
             tlc_run_name = generate_name()
 
-        # ── Timing bookkeeping (lifted from the old runner) ──
+        # ── Timing for the /timm events ──
         _last_metrics: dict[str, Any] = {}
         _timing: dict[str, Any] = {
             "job_start": time.monotonic(),

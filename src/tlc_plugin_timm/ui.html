@@ -666,7 +666,7 @@ function tmSetMode(mode) {
   tmGate();
 }
 
-// ── Start: disabled until it can run, saying why (PBI 19074) ──
+// ── Start: disabled until it can run, saying why ──
 // Start's label follows the mode; the reasons name it as the button shows it.
 function tmStartLabel() {
   return tmCurrentMode === "collect" ? "Start Collection" : "Start timm Training";
@@ -1341,8 +1341,7 @@ function _tmBindAutoSave() {
 
 // ── Data Source Init ──────────────────────────────────────────
 // The SDK's shared data-source picker for the pretrained checkpoint: the rendered
-// text input keeps the id "tm-pretrained-url", so config save/restore reads and
-// writes it exactly as before.
+// text input has the id "tm-pretrained-url", which presets save and restore.
 (function() {
   document.getElementById("tm-pretrained-ds").innerHTML = _tlcDataSourceHtml("tm-pretrained-url", {
     placeholder: "Path to .pt checkpoint (leave empty for ImageNet pretrained)",

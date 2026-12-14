@@ -56,6 +56,7 @@ const trPopulateModelDropdown = (task, cb, wanted) => {
 };
 const trLoadModelParams = async () => {};
 const tmSelectModel = async name => { document.getElementById('tm-model-search').value = name; };
+const _tmShowModelInfo = async name => { document.getElementById('tm-model-info').textContent = name; };
 let restoredParams;
 const _tmRestoreParams = params => { restoredParams = params; };
 const train = document.getElementById('tm-train-url');

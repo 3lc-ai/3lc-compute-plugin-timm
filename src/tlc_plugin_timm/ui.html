@@ -160,7 +160,8 @@
             <div class="tm-model-search">
               <input type="text" id="tm-model-search" class="form-control" required
                      placeholder="Search models (e.g. resnet50, vit)..."
-                     oninput="tmFilterModels()" onfocus="tmOpenModelDropdown()" autocomplete="off">
+                     oninput="tmFilterModels()" onfocus="tmOpenModelDropdown()" onchange="tmOnModelTyped()"
+                     autocomplete="off">
               <div id="tm-model-dropdown" class="tm-model-dropdown"></div>
             </div>
             <div id="tm-model-info" class="text-sm text-muted" style="margin-top:3px"></div>
@@ -433,6 +434,7 @@ var _tmInitialParams = null;    // the parameter fields as the page loaded: Defa
 var tmModelsCache = null;       // [{name, family, popular}]
 var tmModelsLoading = false;
 var tmModelsLoadError = false;
+var tmModelInfoAsked = 0;        // the latest model whose info was asked; older answers are dropped
 var tmDetectedTask = null;
 var tmDetectedImageCol = "";
 var tmDetectedLabelCol = "";
@@ -887,20 +889,34 @@ function tmSelectModel(name) {
   document.getElementById("tm-model-search").value = name;
   document.getElementById("tm-model-dropdown").classList.remove("open");
   tmGate();  // the name was set in code
+  return _tmShowModelInfo(name);
+}
 
-  // Fetch model info for image size
+// A name typed rather than picked, as the field is left. The dropdown stays as it is: leaving the field to
+// click one of its models picks that model next.
+function tmOnModelTyped() {
+  _tmShowModelInfo(document.getElementById("tm-model-search").value.trim());
+}
+
+// The model's info line, and its input size as the Image Size.
+function _tmShowModelInfo(name) {
+  var asked = ++tmModelInfoAsked;
+  var line = document.getElementById("tm-model-info");
+  line.textContent = "";
+  if (!name) return Promise.resolve();
   return _tmFetchJson("/api/plugins/timm/models/" + encodeURIComponent(name) + "/info")
     .then(function(info) {
+      if (asked !== tmModelInfoAsked) return;
       if (info.error) {
-        document.getElementById("tm-model-info").textContent = "Error: " + info.error;
+        line.textContent = "Error: " + info.error;
         return;
       }
-      document.getElementById("tm-model-info").textContent =
+      line.textContent =
         info.num_params_m + "M params · " + info.image_size + "px · " + info.num_features + "d embeddings";
       document.getElementById("tm-imgsz").value = info.image_size || 224;
     })
     .catch(function(e) {
-      document.getElementById("tm-model-info").textContent = "Error: " + e;
+      if (asked === tmModelInfoAsked) line.textContent = "Error: " + e;
     });
 }
 
@@ -1003,7 +1019,7 @@ function tmApplyFormData(values, resolvedTable) {
     if (read !== _tmTableRead) return;
     if (model) return tmSelectModel(model);
     document.getElementById("tm-model-search").value = "";
-    document.getElementById("tm-model-info").textContent = "";
+    return _tmShowModelInfo("");
   }).then(function() {
     if (read !== _tmTableRead) return;
     // The model's info sets the image size; the preset's parameters come after, so they win.

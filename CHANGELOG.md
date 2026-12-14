@@ -84,6 +84,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A model name typed in the picker gets its info as a picked one does.** Only a model clicked in the
+  list showed its size, parameters and embedding width and set Image Size; a name typed by hand kept the
+  previous model's info line and Image Size. As the field is left, a typed name now shows its own info
+  and sets Image Size from it, or shows timm's error for a name it doesn't know.
 - **A training run that never validates above 0% keeps a model.** The best epoch had to beat 0%, so such
   a run restored nothing, tagged the collection after training as epoch 0 and saved no model to the run.
   The best epoch is now the first with the highest validation accuracy, 0% included.

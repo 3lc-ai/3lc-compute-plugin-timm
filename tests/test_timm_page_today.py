@@ -98,13 +98,21 @@ DROPDOWN = """() => [...document.querySelectorAll('#tm-model-dropdown > div')].m
       (row.querySelector('.tm-model-meta') || {}).textContent || ''])"""
 # Each model's info, from /models/{name}/info.
 INFO = {"input_size": [3, 256, 256], "image_size": 256, "num_features": 512, "num_params_m": 11.7}
+UNKNOWN_MODEL = "no_such_model"
+
+
+def _model_info(name: str) -> dict[str, Any]:
+    """``/models/{name}/info``: timm's error for a name it doesn't know."""
+    if name not in {model["name"] for model in MODELS} | {"resnet50"}:
+        return {"name": name, "error": f"Unknown model ({name})"}
+    return {"name": name, **INFO}
 
 
 @pytest.fixture
 def page(trainer: Trainer, presets: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     # The routes read timm and the table: their answers are faked.
     monkeypatch.setattr(routes, "list_models", lambda pretrained_only=True: MODELS)
-    monkeypatch.setattr(routes, "get_model_info", lambda name: {"name": name, **INFO})
+    monkeypatch.setattr(routes, "get_model_info", _model_info)
     monkeypatch.setattr(routes, "detect_task", lambda url: DETECTED[url])
     with PluginHarness.from_manifest(PLUGIN_DIR, config_root=presets) as harness, open_page(harness) as opened:
         opened.frame.wait_for_function("() => !document.getElementById('tm-presets-select').disabled")
@@ -130,6 +138,12 @@ def _pick_model(page: PluginPage, name: str) -> None:
     page.frame.click("#tm-model-search")
     page.frame.click(f".tm-model-item:has-text('{name}')")
     page.frame.wait_for_function("() => document.getElementById('tm-model-info').textContent !== ''")
+
+
+def _type_model(page: PluginPage, name: str) -> None:
+    """Type a model's name in the picker, and wait until its info is in."""
+    page.set("#tm-model-search", name)
+    page.frame.wait_for_function("() => document.getElementById('tm-model-info').textContent !== ''", timeout=5000)
 
 
 def _start(page: PluginPage) -> dict[str, Any]:
@@ -261,14 +275,45 @@ def test_a_project_typed_after_the_table_goes_to_the_top_of_the_body(page: Plugi
     _choose(page, TRAIN, "classification")
     assert _shown(page)["project"] == "Pets"
     page.set("#tm-3lc-project", "Breeds")
-    page.set("#tm-model-search", "resnet50")
+    _type_model(page, "resnet50")
 
     started = _start(page)
     assert started["project_name"] == "Breeds"
     assert started["project_config"]["project_name"] == "Breeds"
-    # A name typed in the picker is sent as typed: no model info was asked for it.
+    # A name typed in the picker is sent as typed, with its input size as the Image Size.
     assert started["project_config"]["model_name"] == "resnet50"
-    assert started["project_config"]["params"]["image_size"] == "224"
+    assert started["project_config"]["params"]["image_size"] == "256"
+
+
+def test_a_typed_model_name_gets_its_info_as_a_picked_one_does(page: PluginPage) -> None:
+    _pick_model(page, "resnet18.a1_in1k")
+    page.set("#tm-imgsz", "224")
+
+    # Typed by hand, as the field is left: its info replaces the picked model's, its input size the Image Size.
+    page.set("#tm-model-search", "resnet50")
+    page.frame.wait_for_function("() => document.getElementById('tm-imgsz').value === '256'", timeout=5000)
+    assert ("GET", "/models/resnet50/info", None) in page.requests
+    info = "() => document.getElementById('tm-model-info').textContent"
+    assert page.frame.evaluate(info) == "11.7M params · 256px · 512d embeddings"
+
+    # A name timm doesn't know says so, rather than keeping the last model's info.
+    page.set("#tm-model-search", UNKNOWN_MODEL)
+    page.frame.wait_for_function(f"() => ({info})().startsWith('Error')", timeout=5000)
+    assert page.frame.evaluate(info) == f"Error: Unknown model ({UNKNOWN_MODEL})"
+
+    # An emptied field shows no model's info.
+    page.set("#tm-model-search", "")
+    assert page.frame.evaluate(info) == ""
+
+    # A filter typed, then a model clicked: leaving the field asks for the filter's info too, and the click's
+    # model is the one shown.
+    page.frame.fill("#tm-model-search", "vit")
+    page.frame.click(".tm-model-item:has-text('vit_small')")
+    page.frame.wait_for_function(f"() => ({info})() !== ''", timeout=5000)
+    assert page.frame.evaluate("() => document.getElementById('tm-model-search').value") == (
+        "vit_small_patch16_224.augreg_in21k"
+    )
+    assert page.frame.evaluate(info) == "11.7M params · 256px · 512d embeddings"
 
 
 OLD_ID = "6f1d8c1e-0d0f-4d55-9a4e-3f2b8b0a7c11"
@@ -295,7 +340,7 @@ def test_presets_list_the_saved_configs_and_a_picked_one_starts_with_its_id(
     trainer: Trainer, presets: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(routes, "list_models", lambda pretrained_only=True: MODELS)
-    monkeypatch.setattr(routes, "get_model_info", lambda name: {"name": name, **INFO})
+    monkeypatch.setattr(routes, "get_model_info", _model_info)
     monkeypatch.setattr(routes, "detect_task", lambda url: DETECTED[url])
     with PluginHarness.from_manifest(PLUGIN_DIR, config_root=presets) as harness:
         # A config 0.2.6's page saved.
@@ -333,7 +378,7 @@ def test_presets_list_the_saved_configs_and_a_picked_one_starts_with_its_id(
 
 def test_save_as_writes_the_form_nested_and_a_start_names_the_new_preset(page: PluginPage) -> None:
     _choose(page, TRAIN, "classification")
-    page.set("#tm-model-search", "resnet50")
+    _type_model(page, "resnet50")
     page.set("#tm-epochs", "7")
     page.frame.click("#tm-presets-saveas")
     page.frame.fill("#tm-presets-name", "Pets, longer")
@@ -354,7 +399,7 @@ def test_save_as_writes_the_form_nested_and_a_start_names_the_new_preset(page: P
         "use_latest": False,
         "image_column": "image",
         "label_column": "label",
-        "params": {**PAGE_PARAMS, "epochs": "7"},
+        "params": {**PAGE_PARAMS, "epochs": "7", "image_size": "256"},
     }
     assert saved == {**form, "id": "", "name": "Pets, longer", "created": "", "last_run": None}
     preset_id = page.frame.evaluate("() => document.getElementById('tm-presets-select').value")

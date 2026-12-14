@@ -165,5 +165,6 @@ def get_model_info(model_name: str) -> dict[str, Any]:
             "mean": list(cfg.get("mean", (0.485, 0.456, 0.406))),
             "std": list(cfg.get("std", (0.229, 0.224, 0.225))),
         }
-    except Exception as e:
-        return {"name": model_name, "error": str(e)}
+    except Exception:
+        logger.info("Could not build the timm model %s to describe it", model_name, exc_info=True)
+        return {"name": model_name, "error": "timm can't build a model of this name"}

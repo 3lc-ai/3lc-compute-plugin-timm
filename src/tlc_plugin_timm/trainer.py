@@ -20,6 +20,13 @@ from torch.utils.data import DataLoader, Dataset
 
 logger = logging.getLogger(__name__)
 
+# The warmup ramps the learning rate linearly from this fraction of it to the full rate.
+WARMUP_START_FACTOR = 0.1
+# Scheduler "Plateau" multiplies the rate by this factor once the validation loss has not fallen for this many
+# epochs (ReduceLROnPlateau's defaults, which timm's plateau scheduler shares).
+PLATEAU_FACTOR = 0.1
+PLATEAU_PATIENCE = 10
+
 
 def _to_bool(val: Any) -> bool:
     """Convert param value to bool (handles string 'true'/'false' from form)."""
@@ -427,7 +434,7 @@ def train(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, A
             break
 
         # Step scheduler
-        if scheduler is not None:
+        if scheduler is not None and not isinstance(scheduler, _PlateauAfterWarmup):
             scheduler.step()
 
         avg_train_loss = train_loss / max(train_total, 1)
@@ -471,6 +478,8 @@ def train(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, A
 
         avg_val_loss = val_loss / max(val_total, 1)
         val_acc = 100.0 * val_correct / max(val_total, 1)
+        if isinstance(scheduler, _PlateauAfterWarmup):
+            scheduler.step(avg_val_loss)
 
         # Epoch metrics
         metrics: dict[str, Any] = {
@@ -1068,6 +1077,31 @@ def _create_optimizer(model: nn.Module, name: str, lr: float, weight_decay: floa
         return torch.optim.AdamW(params, lr=lr, weight_decay=weight_decay)
 
 
+class _PlateauAfterWarmup:
+    """The linear warmup, then ReduceLROnPlateau on the validation loss; stepped with each epoch's loss."""
+
+    def __init__(self, optimizer: torch.optim.Optimizer, warmup_epochs: int) -> None:
+        self._warmup_epochs = max(0, warmup_epochs)
+        self._warmup = (
+            torch.optim.lr_scheduler.LinearLR(
+                optimizer, start_factor=WARMUP_START_FACTOR, end_factor=1.0, total_iters=self._warmup_epochs
+            )
+            if self._warmup_epochs
+            else None
+        )
+        self._plateau = torch.optim.lr_scheduler.ReduceLROnPlateau(
+            optimizer, mode="min", factor=PLATEAU_FACTOR, patience=PLATEAU_PATIENCE
+        )
+        self._epochs = 0
+
+    def step(self, val_loss: float) -> None:
+        self._epochs += 1
+        if self._warmup is not None and self._epochs <= self._warmup_epochs:
+            self._warmup.step()
+        else:
+            self._plateau.step(val_loss)
+
+
 def _create_scheduler(
     optimizer: torch.optim.Optimizer,
     name: str,
@@ -1085,13 +1119,13 @@ def _create_scheduler(
         steps_per_epoch: Not used currently (schedulers step per-epoch).
 
     Returns:
-        A scheduler, or None for plateau.
+        A scheduler stepped once per epoch: "plateau"'s with the epoch's validation loss.
 
     """
     name = name.lower()
 
     if name == "plateau":
-        return None  # ReduceLROnPlateau needs val loss — skip for now
+        return _PlateauAfterWarmup(optimizer, warmup_epochs)
 
     # Build the main scheduler over the post-warmup epochs
     main_epochs = max(1, epochs - warmup_epochs)
@@ -1106,9 +1140,8 @@ def _create_scheduler(
     if warmup_epochs <= 0:
         return main_scheduler
 
-    # Linear warmup: ramp from 1/10th of base LR to full LR over warmup_epochs
     warmup_scheduler = torch.optim.lr_scheduler.LinearLR(
-        optimizer, start_factor=0.1, end_factor=1.0, total_iters=warmup_epochs
+        optimizer, start_factor=WARMUP_START_FACTOR, end_factor=1.0, total_iters=warmup_epochs
     )
 
     return torch.optim.lr_scheduler.SequentialLR(

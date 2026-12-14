@@ -355,6 +355,25 @@ def test_disable_collection_still_makes_completes_and_keeps_the_run(world: World
     assert (Path(run.url) / "model" / "best_model.pt").is_file()
 
 
+def test_plateau_warms_up_then_holds_the_rate_while_the_loss_has_not_stalled(world: World, tmp_path: Path) -> None:
+    _train(world, tmp_path, epochs="3", lr="0.001", warmup_epochs="2", scheduler="plateau")
+
+    # Each epoch reports the rate the next one trains at: the warmup's ramp from a tenth, then the full rate.
+    assert [metrics["lr"] for metrics in world.ends()] == [0.00055, 0.001, 0.001]
+
+
+def test_plateau_cuts_the_rate_once_the_validation_loss_stalls() -> None:
+    optimizer = torch.optim.SGD([torch.nn.Parameter(torch.zeros(1))], lr=0.1)
+    scheduler = timm_trainer._create_scheduler(optimizer, "plateau", epochs=30, warmup_epochs=0, steps_per_epoch=1)
+
+    # The first loss is the best so far; the rate holds while no epoch beats it for the patience's epochs.
+    for _ in range(1 + timm_trainer.PLATEAU_PATIENCE):
+        scheduler.step(1.0)
+    assert optimizer.param_groups[0]["lr"] == 0.1
+    scheduler.step(1.0)
+    assert optimizer.param_groups[0]["lr"] == pytest.approx(0.1 * timm_trainer.PLATEAU_FACTOR)
+
+
 def test_labels_without_a_value_map_count_classes_from_the_largest_label(world: World, tmp_path: Path) -> None:
     for table in world.tables.values():
         table.value_map = {}

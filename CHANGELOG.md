@@ -84,6 +84,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Scheduler "Plateau" schedules the learning rate.** It trained at the full rate throughout, without
+  its warmup. It now warms up like the other schedules, then cuts the rate tenfold once the validation
+  loss has not fallen for 10 epochs.
 - **Disable Collection keeps the run and the model.** With Disable Collection on, training made no run,
   so the best model was saved nowhere and the job reported no run. It now makes and completes the run,
   with each epoch's metrics and the best model; only the per-sample collection is left out.

@@ -84,6 +84,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The Validation Table's help says what an empty field does.** It said a split of the train table was
+  used; training validates on the whole training table, and the help now says so.
 - **The model picker fills once timm can list its models.** A listing that failed once (timm not yet
   installed in the plugin's environment, or its cache unreadable) was kept as an empty list, so the
   picker stayed empty until the plugin restarted. A failed listing is now asked again.

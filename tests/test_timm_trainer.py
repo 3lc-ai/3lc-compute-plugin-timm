@@ -305,6 +305,14 @@ def test_collect_runs_the_checkpoint_on_both_tables(world: World, tmp_path: Path
     assert not (Path(run.url) / "model").exists()
 
 
+def test_collect_refuses_a_checkpoint_for_another_class_count(world: World, tmp_path: Path) -> None:
+    # Training starts a new classifier for such a checkpoint; collection would have to predict with one never
+    # trained, so the load fails as torch words it, before any run is made.
+    with pytest.raises(RuntimeError, match=r"size mismatch for fc\.weight"):
+        _collect(world, tmp_path, pretrained_model_url=_checkpoint(tmp_path, classes=5))
+    assert world.inits == []
+
+
 def test_a_run_without_a_root_or_a_name_leaves_them_to_tlc(world: World, tmp_path: Path) -> None:
     _train(world, tmp_path, epochs="1", _project_root_url="", _run_name="")
     _collect(world, tmp_path, _project_root_url="", _run_name="")

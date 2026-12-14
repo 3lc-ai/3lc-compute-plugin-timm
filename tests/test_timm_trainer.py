@@ -174,14 +174,14 @@ def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> World:
     return made
 
 
-def _checkpoint(tmp_path: Path, classes: int = 2) -> str:
-    """A resnet18 whose classifier answers the first class whatever the image, saved as a state dict."""
+def _checkpoint(tmp_path: Path, classes: int = 2, answer: int = 0) -> str:
+    """A resnet18 whose classifier answers one class (the first) whatever the image, saved as a state dict."""
     model = timm.create_model("resnet18", pretrained=False, num_classes=classes)
     with torch.no_grad():
         model.fc.weight.zero_()
         model.fc.bias.zero_()
-        model.fc.bias[0] = 1.0
-    path = tmp_path / f"resnet18-{classes}.pt"
+        model.fc.bias[answer] = 1.0
+    path = tmp_path / f"resnet18-{classes}-{answer}.pt"
     torch.save(model.state_dict(), path)
     return str(path)
 
@@ -395,6 +395,23 @@ def test_a_checkpoint_for_another_class_count_trains_a_new_classifier(world: Wor
     )
     assert len(world.ends()) == 1
     assert world.run.statuses == ["collecting", "completed"]
+
+
+def test_a_run_that_never_validates_above_zero_has_no_best_epoch(world: World, tmp_path: Path) -> None:
+    # A third class no row has, which the classifier always answers: every epoch validates at 0%. The best epoch
+    # has to beat 0%, so there is none: nothing is restored, the pass after training is tagged epoch 0, and no
+    # model is saved to the run.
+    for table in world.tables.values():
+        table.value_map = {**CLASSES, 2: "bird"}
+    result = _train(world, tmp_path, pretrained_model_url=_checkpoint(tmp_path, classes=3, answer=2))
+
+    run = world.run
+    assert [metrics["val_acc"] for metrics in world.ends()] == [0.0, 0.0]
+    assert result["final_metrics"] == {"best_val_acc": 0.0, "best_epoch": 0}
+    assert [metrics["constants"] for metrics in run.metrics] == [{"epoch": 0}] * 2
+    assert run.statuses == ["collecting", "completed"]
+    assert not any(line.startswith("Restored best model") for line in world.status)
+    assert not (Path(run.url) / "model").exists()
 
 
 def test_labels_without_a_value_map_count_classes_from_the_largest_label(world: World, tmp_path: Path) -> None:

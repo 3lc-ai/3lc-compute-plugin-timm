@@ -120,7 +120,7 @@ def test_an_image_size_a_model_doesn_t_take_is_refused(trainer: Trainer) -> None
 
 
 def test_training_needs_a_batch_of_rows(trainer: Trainer) -> None:
-    sentence = "The training table has 48 rows to train on, fewer than one batch: lower Batch to 48 or less"
+    sentence = "The training table has 48 rows to train on, fewer than one batch: lower Batch Size to 48 or less"
     assert _refusal(batch=49) == ("batch", sentence)
     assert _plan(batch=48).rows == 48
     # A collection runs over every row in batches of any size.

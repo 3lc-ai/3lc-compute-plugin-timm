@@ -25,9 +25,9 @@ ROOT = "s3://bucket/root"
 TRAIN = f"{ROOT}/Pets/datasets/pets/tables/train"
 VAL = f"{ROOT}/Pets/datasets/pets/tables/val"
 RUN = f"{ROOT}/Pets/runs/run-1"
-# The parameter fields as today's page collects them before a person edits one: numbers as typed text,
-# checkboxes as booleans, and the checkpoint switch the page adds itself. 0.2.6's page sent the same keys.
-PAGE_PARAMS: dict[str, Any] = {
+# The parameter fields as 0.2.6's page saved them in a preset, before a person edits one: numbers as typed text and
+# checkboxes as booleans, by that page's names.
+PARAMS_0_2_6: dict[str, Any] = {
     "epochs": "20",
     "batch_size": "32",
     "num_workers": "8",
@@ -55,6 +55,75 @@ PAGE_PARAMS: dict[str, Any] = {
     "collection_disable": False,
     "copy_model_to_run": True,
 }
+# The fields only training uses, which the page hides and leaves out of the body in Collect mode.
+TRAIN_ONLY = frozenset({
+    "epochs",
+    "lr0",
+    "weight_decay",
+    "optimizer",
+    "scheduler",
+    "warmup_epochs",
+    "auto_augment",
+    "erasing",
+    "mixup_alpha",
+    "cutmix_alpha",
+    "hflip",
+    "color_jitter",
+    "sampling_weights",
+    "exclude_zero_weight_training",
+    "collection_disable",
+    "collection_epoch_start",
+    "collection_epoch_interval",
+    "copy_model_to_run",
+})
+# The body the page starts with its defaults for TRAIN and resnet18, as its page test pins it: the request's fields
+# by their names (numbers as numbers, an empty number left out, the embeddings' dimensions as the select's text), the
+# preset (none), and the host's copies of the project and of the job's title.
+PAGE_BODY: dict[str, Any] = {
+    "train_table_url": TRAIN,
+    "val_table_url": "",
+    "use_latest": False,
+    "model_name": "resnet18",
+    "mode": "train",
+    "pretrained_model_url": "",
+    "copy_model_to_run": True,
+    "epochs": 20,
+    "batch": 32,
+    "workers": 8,
+    "lr0": 0.001,
+    "weight_decay": 0.0001,
+    "optimizer": "adamw",
+    "scheduler": "cosine",
+    "warmup_epochs": 3,
+    "auto_augment": "rand-m9-mstd0.5",
+    "erasing": 0,
+    "mixup_alpha": 0,
+    "cutmix_alpha": 0,
+    "hflip": True,
+    "color_jitter": True,
+    "project": "",
+    "run": "",
+    "image_embeddings_dim": "2",
+    "image_embeddings_reducer": "umap",
+    "collection_epoch_interval": 1,
+    "image_embeddings_keep_full": False,
+    "collect_loss": True,
+    "collection_val_only": False,
+    "sampling_weights": False,
+    "exclude_zero_weight_training": False,
+    "collection_disable": False,
+    "config_id": "",
+    "project_name": "Pets",
+    "title": "pets/train · resnet18",
+}
+
+
+def page_body(**changes: Any) -> dict[str, Any]:
+    """The page's body with ``changes``; in Collect mode, without the fields only training uses."""
+    body = {**PAGE_BODY, **changes}
+    if body["mode"] == "collect":
+        body = {name: value for name, value in body.items() if name not in TRAIN_ONLY}
+    return body
 
 
 CLASSES = ["cat", "dog", "bird"]
@@ -257,6 +326,7 @@ def trainer(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Trainer:
     """
     from tlc_plugin_sdk.shared import modality
 
+    import tlc_plugin_timm
     from tlc_plugin_timm import config_store
 
     world = Trainer()
@@ -275,6 +345,8 @@ def trainer(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Trainer:
     trainer = ModuleType("tlc_plugin_timm.trainer")
     vars(trainer).update(train=world.train, collect=world.collect)
     monkeypatch.setitem(sys.modules, "tlc_plugin_timm.trainer", trainer)
+    # Where the trainer's own tests imported the real one, the package holds it, and an import reads it there.
+    monkeypatch.setattr(tlc_plugin_timm, "trainer", trainer, raising=False)
     legacy = tmp_path / "legacy"
     legacy.mkdir()
     monkeypatch.setattr(config_store, "_LEGACY_DIR", legacy)

@@ -8,7 +8,7 @@ import contextlib
 from collections.abc import Mapping
 from typing import Any, ClassVar, Literal, get_args
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator
 from tlc_plugin_sdk.request import WHEN, RunRequest, is_host_key
 from tlc_plugin_sdk.shared.tables import table_label
 
@@ -17,7 +17,7 @@ from tlc_plugin_timm.config_store import PRESET_ID
 Mode = Literal["train", "collect"]
 #: A field only training uses: Collect runs the model once over the tables, and a body for it drops the field.
 TRAIN_ONLY: dict[str, Any] = {WHEN: {"mode": ["train"]}}
-#: The names timm's presets and its earlier pages' run bodies give the request's fields.
+#: The names the presets of timm's earlier pages give the request's fields.
 RENAMED: Mapping[str, str] = {
     "num_workers": "workers",
     "batch_size": "batch",
@@ -29,7 +29,7 @@ RENAMED: Mapping[str, str] = {
     "project_name": "project",
     "run_name": "run",
 }
-#: What a preset keeps beside its form (its id, name and dates), and what earlier pages detected and sent (the task,
+#: What a preset keeps beside its form (its id, name and dates), and what earlier pages detected and saved (the task,
 #: the image and label columns), which the check finds: none of it is the request's.
 NOT_FIELDS = frozenset({"id", "name", "created", "last_run", "task_type", "image_column", "label_column"})
 
@@ -190,14 +190,6 @@ class TimmRequest(RunRequest):
         description="The saved preset the page's form came from, whose last use the run records; leave it empty",
     )
 
-    @model_validator(mode="before")
-    @classmethod
-    def _an_earlier_pages_body(cls, data: object) -> object:
-        # timm's page before this model sends its form nested, with its earlier names; it is the same request.
-        if isinstance(data, Mapping) and isinstance(data.get("project_config"), Mapping):
-            return form_values(data)
-        return data
-
     @field_validator("image_embeddings_dim", mode="before")
     @classmethod
     def _a_number(cls, value: object) -> object:
@@ -256,24 +248,22 @@ def used_in(name: str, values: Mapping[str, Any]) -> bool:
 
 
 def form_values(stored: Mapping[str, Any]) -> dict[str, Any]:
-    """A preset timm saved, or a run body its earlier page sent, as the request's fields; never validated.
+    """A saved preset as the request's fields, the form's values; never validated.
 
-    The form is nested: a preset's settings under ``params``, and a run body's form under ``project_config`` with
-    the preset's id beside it (``config_id``). Its earlier names become the request's (:data:`RENAMED`). Values
-    pass as stored, numbers as typed text too, for the model to take or refuse; an empty value of a field that
-    takes no text is left out, as the page leaves an empty number out. Left out as well: the host's keys at every
-    level (Compute writes the project root and the alias overrides into the form's parameters too), what the page
-    detected and a preset keeps beside its form (:data:`NOT_FIELDS`), and the fields the form's mode doesn't use.
+    A preset this page saved holds them under ``request``, as the page posts them. One an earlier page saved holds
+    its form with its settings nested under ``params``, by their earlier names (:data:`RENAMED`). Values pass as
+    stored, numbers as typed text too, for the model to take or refuse; an empty value of a field that takes no text
+    is left out, as the page leaves an empty number out. Left out as well: the host's keys at every level, what an
+    earlier page detected and a preset keeps beside its form (:data:`NOT_FIELDS`), and the fields the form's mode
+    doesn't use.
     """
-    inline = stored.get("project_config")
-    form: Mapping[str, Any] = inline if isinstance(inline, Mapping) else stored
-    values: dict[str, Any] = {}
-    if form is not stored:
-        values.update({key: value for key, value in stored.items() if key != "project_config" and not is_host_key(key)})
+    request = stored.get("request")
+    form: Mapping[str, Any] = request if isinstance(request, Mapping) and request else stored
     params = form.get("params")
+    values: dict[str, Any] = {}
     for key, value in [*form.items(), *(params.items() if isinstance(params, Mapping) else ())]:
         name = RENAMED.get(key, key)
-        if name == "params" or name in NOT_FIELDS or is_host_key(name):
+        if name in ("params", "request") or name in NOT_FIELDS or is_host_key(name):
             continue
         if value == "" and name in TimmRequest.model_fields and not _takes_empty(name):
             continue

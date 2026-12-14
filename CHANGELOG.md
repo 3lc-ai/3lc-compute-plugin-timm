@@ -87,6 +87,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A training job's progress moves within each epoch.** The job card's bar stood at the start of an
   epoch until the next one began; it now follows the training batches, and while the epoch's
   validation runs its label ends in "Validating".
+- **A training run is marked completed when a periodic collection already collected its best epoch.**
+  With a Collection Start Epoch set, a run whose best epoch was collected during training skipped the
+  collection after training, and with it the step that completes the run: the run stayed "running".
 - **A preset's id names a file in the preset store and nowhere else.** Saving a preset under an id with
   `/` or `..` wrote its file outside the store, and a job given such an id read its settings from
   there, or stamped its last run by saving what of the file fitted as a timm preset. The save is

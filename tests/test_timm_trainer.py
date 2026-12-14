@@ -332,6 +332,16 @@ def test_periodic_collection_tags_each_pass_with_its_epoch(world: World, tmp_pat
     assert world.run.statuses == ["collecting", "completed"]
 
 
+def test_a_run_whose_best_epoch_a_periodic_pass_collected_is_completed(world: World, tmp_path: Path) -> None:
+    # Every epoch from the first but the last: the best epoch (the first) is collected while training, so the
+    # pass after training is left out.
+    _train(world, tmp_path, epochs="3", collection_epoch_start="1", collection_interval="1")
+
+    assert [metrics["constants"] for metrics in world.run.metrics] == [{"epoch": 1}] * 2 + [{"epoch": 2}] * 2
+    assert world.run.statuses == ["completed"]
+    assert f"Run completed: {world.run.url}" in world.status
+
+
 def test_labels_without_a_value_map_count_classes_from_the_largest_label(world: World, tmp_path: Path) -> None:
     for table in world.tables.values():
         table.value_map = {}

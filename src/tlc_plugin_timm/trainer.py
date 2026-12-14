@@ -563,6 +563,7 @@ def train(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, A
                 on_status(f"Warning: metrics collection failed: {e}")
                 traceback.print_exc()
 
+        if run is not None:
             try:
                 run.set_status_completed()
                 on_status(f"Run completed: {run_url}")

@@ -111,7 +111,7 @@ def _model_info(name: str) -> dict[str, Any]:
 @pytest.fixture
 def page(trainer: Trainer, presets: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     # The routes read timm and the table: their answers are faked.
-    monkeypatch.setattr(routes, "list_models", lambda pretrained_only=True: MODELS)
+    monkeypatch.setattr(routes, "list_models", lambda: MODELS)
     monkeypatch.setattr(routes, "get_model_info", _model_info)
     monkeypatch.setattr(routes, "detect_task", lambda url: DETECTED[url])
     with PluginHarness.from_manifest(PLUGIN_DIR, config_root=presets) as harness, open_page(harness) as opened:
@@ -339,7 +339,7 @@ OLD_CONFIG: dict[str, Any] = {
 def test_presets_list_the_saved_configs_and_a_picked_one_starts_with_its_id(
     trainer: Trainer, presets: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(routes, "list_models", lambda pretrained_only=True: MODELS)
+    monkeypatch.setattr(routes, "list_models", lambda: MODELS)
     monkeypatch.setattr(routes, "get_model_info", _model_info)
     monkeypatch.setattr(routes, "detect_task", lambda url: DETECTED[url])
     with PluginHarness.from_manifest(PLUGIN_DIR, config_root=presets) as harness:

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from litestar import Request, Response, get, post
+from litestar import Response, get, post
 from litestar.exceptions import ValidationException
 from litestar.params import FromPath
 
@@ -73,10 +73,8 @@ def get_route_handlers() -> list[BaseRouteHandler]:
     """Build timm's custom route handlers (fresh per call, for per-app registration)."""
 
     @get("/models", sync_to_thread=True)
-    def list_models_route(request: Request[Any, Any, Any]) -> list[dict[str, Any]]:
-        pretrained_param = request.query_params.get("pretrained", "true")
-        pretrained = pretrained_param.lower() != "false"
-        return list_models(pretrained_only=pretrained)
+    def list_models_route() -> list[dict[str, Any]]:
+        return list_models()
 
     @get("/models/{name:str}/info", sync_to_thread=True)
     def model_info(name: FromPath[str]) -> dict[str, Any]:

@@ -9,7 +9,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-# Cached model list (populated on first call)
+# The model list, kept once timm has listed it; a failed listing is asked again on the next call.
 _models_cache: list[dict[str, Any]] | None = None
 
 # Popular model prefixes — matched against model name before the '.' dataset suffix.
@@ -91,12 +91,10 @@ def list_models() -> list[dict[str, Any]]:
         names = timm.list_models(pretrained=True)
     except ImportError:
         logger.warning("timm not installed — model list will be empty")
-        _models_cache = []
-        return _models_cache
+        return []
     except Exception:
         logger.exception("Failed to list timm models")
-        _models_cache = []
-        return _models_cache
+        return []
 
     popular_set = set(_POPULAR_PREFIXES)
     models: list[dict[str, Any]] = []

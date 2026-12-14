@@ -84,6 +84,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The model picker fills once timm can list its models.** A listing that failed once (timm not yet
+  installed in the plugin's environment, or its cache unreadable) was kept as an empty list, so the
+  picker stayed empty until the plugin restarted. A failed listing is now asked again.
 - **A model name typed in the picker gets its info as a picked one does.** Only a model clicked in the
   list showed its size, parameters and embedding width and set Image Size; a name typed by hand kept the
   previous model's info line and Image Size. As the field is left, a typed name now shows its own info

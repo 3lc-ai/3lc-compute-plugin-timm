@@ -272,7 +272,7 @@ def test_start_sends_the_model_s_body_with_the_project_and_the_job_s_title(
     started = _start(page)
     assert started == page_body()
     assert validate_request(TimmRequest, started) == TimmRequest(train_table_url=TRAIN, model_name="resnet18")
-    assert _shown(page)["host"] == ["Pets", "pets/train · resnet18"]
+    assert _shown(page)["host"] == ["Pets", ""], "without a preset the runtime sends the check's title"
 
     # A typed project and run name are the run's, and the title names the run.
     page.set("#timm-project", "Breeds")
@@ -458,8 +458,9 @@ def test_a_preset_0_2_6_saved_fills_the_form_and_the_job_names_it_once_while_unc
         page.frame.wait_for_function(READY)
         edited = _start(page)
         assert (edited["epochs"], edited["config_id"], edited["title"]) == (4, "", "pets/train · resnet50.a1_in1k"), (
-            "a changed form"
+            "a changed form: the check's title, which the runtime sends"
         )
+        assert _shown(page)["host"][1] == "", "the preset's title isn't left behind"
         assert page.errors == []
 
 

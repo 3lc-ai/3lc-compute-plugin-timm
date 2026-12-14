@@ -711,15 +711,17 @@
     summary: presetSummary,
   });
 
-  // The run names the preset the form is unchanged from, whose last use it records. The job's title is the check's
-  // for the form (the start waits while the check is asked), led by that preset's name as the job's own title is once
-  // it runs. This runs before the runtime's own click, which starts the job with the form. The preset is cleared once
-  // the job has it: the check is asked without one, so its title never names a preset.
+  // The run names the preset the form is unchanged from, whose last use it records, and the job's title leads with
+  // that preset's name as the job's own title does once it runs: "<preset> · <the check's title>". Without a preset
+  // the title stays empty, and the runtime sends the check's. This runs before the runtime's own click, which starts
+  // the job with the form. The preset is cleared once the job has it: the check is asked without one, so its title
+  // never names a preset.
   var configId = document.getElementById('timm-config-id');
   page.querySelector('[data-start]').addEventListener('click', function() {
     configId.value = presets.presetId();
+    var preset = presets.presetName();
     var title = lastVerdict && lastVerdict.ok ? lastVerdict.title || '' : '';
-    hostTitle.value = [presets.presetName(), title].filter(Boolean).join(' · ');
+    hostTitle.value = preset ? [preset, title].filter(Boolean).join(' · ') : '';
     setTimeout(function() { configId.value = ''; });
   });
   // Reset starts the page over, and the preset bar would open it on its draft again: Reset drops the draft first.

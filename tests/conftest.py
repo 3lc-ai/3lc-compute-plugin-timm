@@ -78,7 +78,7 @@ TRAIN_ONLY = frozenset({
 })
 # The body the page starts with its defaults for TRAIN and resnet18, as its page test pins it: the request's fields
 # by their names (numbers as numbers, an empty number left out, the embeddings' dimensions as the select's text), the
-# preset (none), and the host's copies of the project and of the job's title.
+# preset (none), the host's copy of the project, and the job's title, which the runtime sends from the check.
 PAGE_BODY: dict[str, Any] = {
     "train_table_url": TRAIN,
     "val_table_url": "",

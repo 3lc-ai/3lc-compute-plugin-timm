@@ -77,10 +77,6 @@ class TimmPlugin(ComputePlugin):
             self._ui_cache = inject_scripts(raw, data_source_ui_script(), preset_ui_script())
         return self._ui_cache
 
-    def compute(self, params: dict[str, Any]) -> dict[str, Any]:
-        """Not used — timm uses dedicated REST endpoints + SocketIO."""
-        return {"status": "Use /api/plugins/timm/* endpoints"}
-
     def run_job(self, ctx: JobContext) -> None:
         """Run a timm training or collection job against a host-provided context.
 

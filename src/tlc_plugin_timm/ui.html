@@ -392,7 +392,7 @@
   var lastVerdict = null;
   function mirror() {
     var table = urlOf(train);
-    var found = lastVerdict && lastVerdict.ok ? (lastVerdict.page || {}).table_project : '';
+    var found = ((lastVerdict && lastVerdict.page) || {}).table_project;
     if (found) tableProjects[table] = found;
     hostProject.value = projectField.value.trim() || tableProjects[table] || '';
   }
@@ -619,15 +619,17 @@
     return columns + ' · ' + rows + '.';
   }
 
+  // Drawn from what the check found: the form it accepted, or one it refused only for what a start needs (a model):
+  // it finds the tables without one. A form it refused otherwise draws nothing.
   function drawCheck(verdict) {
     lastVerdict = verdict;
     mirror();
-    var facts = verdict && verdict.ok ? verdict.facts || {} : null;
+    var facts = verdict && verdict.facts && Object.keys(verdict.facts).length ? verdict.facts : null;
     taskBadge.hidden = !facts;
     taskBadge.textContent = facts ? facts.task : '';
     classesLine.textContent = facts ? classesText((verdict.page || {}).class_names) : '';
     dataFacts.textContent = facts ? rowsText(facts) : '';
-    modelFacts.textContent = facts ? 'Model: ' + facts.model + '.' : '';
+    modelFacts.textContent = facts && facts.model ? 'Model: ' + facts.model + '.' : '';
   }
 
   page.addEventListener('input', function(event) {

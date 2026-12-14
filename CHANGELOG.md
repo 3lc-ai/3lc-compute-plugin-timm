@@ -32,9 +32,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   model; Collect hides the settings only training uses and leaves them out of the job. Every field starts
   at the job's own default and range. Embeddings Dim and Embeddings Reducer are called Image Embeddings and
   Image Embeddings Reducer, as in the YOLO plugin.
-- **What the check finds shows as the form is filled in**: the task and its classes under the tables, the
-  image and label columns and the rows of each table, and the model with the image size it trains at and
-  the weights it starts from. A table without labels shows "No labels: Collect only".
+- **What the check finds shows as the form is filled in**: as soon as a table is chosen, also before a
+  model is (as when the page opens from a table's action), the task and its classes under the tables, the
+  image and label columns and the rows of each table; once a model is chosen, the model with the image size
+  it trains at and the weights it starts from. A table without labels shows "No labels: Collect only".
 - **Training table and Validation table are the Hub's table field (`<tlc-table-field>`).** Browse…, or a
   double-click in the empty field, opens Browse Tables, which opens at the field's table and tags the table
   the other field holds.

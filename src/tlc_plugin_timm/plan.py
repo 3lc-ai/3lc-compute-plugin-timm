@@ -63,28 +63,29 @@ class Plan:
     classes: list[str]  #: The class names by number; empty when only the label values count them.
     num_classes: int  #: 0 without labels.
     model_size: int | None  #: The model's own input size; ``None`` when timm's list doesn't know the model.
-    weights: str  #: What the model starts from, in words.
+    weights: str  #: What the model starts from, in words; ``""`` for a check without a model.
     rows: int  #: The rows a training pass draws from (those of weight above 0 with Exclude Zero), or all.
     project: str  #: The 3LC project the run goes into; ``""`` when the table names none.
 
     def facts(self) -> dict[str, Any]:
-        """What the check answers, for the page and the approval card."""
+        """What the check answers, for the page and the approval card; the model only once one is named."""
         if not self.label_column:
             task = "No labels: Collect only"
         elif self.classes:
             task = f"Classification, {self.num_classes} classes"
         else:
             task = f"Classification, {self.num_classes} classes, from the label values"
-        trained_at = self.request.imgsz or self.model_size
-        size = f", {trained_at}px" if trained_at else ""
         facts: dict[str, Any] = {
             "task": task,
             "image column": self.image_column,
             "label column": self.label_column or "none",
             "train rows": self.rows,
             "validation rows": len(self.val) if self.val is not None else "the training table",
-            "model": f"{self.request.model_name}{size}, {self.weights}",
         }
+        if self.request.model_name:
+            trained_at = self.request.imgsz or self.model_size
+            size = f", {trained_at}px" if trained_at else ""
+            facts["model"] = f"{self.request.model_name}{size}, {self.weights}"
         if self.project:
             facts["project"] = self.project
         facts["run"] = self.request.run or "a new name"
@@ -299,9 +300,12 @@ def _has_columns(table: Any, image_column: str, label_column: str) -> None:
 
 
 def _model(timm: ModuleType, request: TimmRequest) -> tuple[int | None, str]:
-    """The model's own input size (``None`` when timm's list doesn't know the model), and what it starts from."""
+    """The model's own input size (``None`` when timm's list doesn't know the model), and what it starts from;
+    neither for a check without a model."""
     checkpoint = f"from {name_of(request.pretrained_model_url)}" if request.pretrained_model_url else ""
     name = request.model_name
+    if not name:
+        return None, ""
     if name.startswith(SOURCES):
         return None, checkpoint or "its own weights"
     if not timm.is_model(name):

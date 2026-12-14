@@ -156,8 +156,30 @@ def test_before_a_train_table_start_says_what_it_needs(page: PluginPage) -> None
     page.set("#timm-train-table", TRAIN)
     waits = f"Choose a model to enable {START}."
     assert page.start_button() == (True, waits, waits)
-    assert page.checked() == []
     assert page.started() == []
+
+
+def test_a_table_shows_its_task_and_columns_before_a_model_is_chosen(page: PluginPage) -> None:
+    page.set("#timm-train-table", TRAIN, answered=True)
+    assert page.checked()[-1]["model_name"] == ""
+    shown = _shown(page)
+    assert (shown["task"], shown["classes"]) == ("Classification, 3 classes", "cat, dog, bird")
+    assert shown["data"] == "Images: image · Labels: label · 48 training rows, validating on the training table."
+    assert (shown["model"], shown["host"]) == ("", ["Pets", ""])
+    # Start waits for the model in the runtime's words, not the check's.
+    waits = f"Choose a model to enable {START}."
+    assert page.start_button() == (True, waits, waits)
+
+    page.set("#timm-model", "resnet18")
+    page.frame.wait_for_function(_drawn("Model: resnet18, 224px, timm's pretrained weights."))
+    assert page.start_button() == (False, "", "")
+
+    # A refusal that isn't the model's draws nothing.
+    page.set("#timm-model", "")
+    page.set("#timm-train-table", UNLABELLED, answered=True)
+    shown = _shown(page)
+    assert (shown["task"], shown["data"], shown["model"]) == ("", "", "")
+    assert page.start_button() == (True, waits, waits)
 
 
 def test_a_table_shows_its_task_classes_columns_and_rows_and_the_model_the_size_it_trains_at(
@@ -328,10 +350,12 @@ def test_a_page_opened_for_two_tables_trains_on_the_first_and_validates_on_the_s
     context = {"resourceType": "table", "resourceUrls": [TRAIN, VAL]}
     with open_page(harness, context=context) as page:
         page.frame.wait_for_function(PRESETS)
-        page.set("#timm-model", "resnet18")
-        page.frame.wait_for_function(READY)
+        # Opened from a table, the page shows what the check finds in it before a model is picked.
+        page.frame.wait_for_function("() => document.getElementById('timm-data-facts').textContent")
         assert _shown(page)["data"].endswith("48 training rows, 48 validation rows.")
         assert page.checked()[-1]["val_table_url"] == VAL
+        page.set("#timm-model", "resnet18")
+        page.frame.wait_for_function(READY)
         assert page.errors == []
 
 

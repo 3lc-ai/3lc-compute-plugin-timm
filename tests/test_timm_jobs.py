@@ -19,7 +19,7 @@ from tlc_plugin_sdk.harness import PluginHarness
 from tlc_plugin_sdk.job_context import JobContext
 from tlc_plugin_sdk.request import validate_request
 
-from tlc_plugin_timm.request import TimmRequest
+from tlc_plugin_timm.request import NO_MODEL, TimmRequest
 
 ALIASES = {"enabled": True, "overrides": [{"token": "<DATA>", "path": "/data/pets"}]}
 # The page's body for these tests: both tables, two epochs and a run name.
@@ -291,8 +291,7 @@ def test_a_0_2_6_body_is_refused_and_its_preset_stays_as_it_was(harness: PluginH
 
     assert events[-1] == {
         "event": "error",
-        "message": "train_table_url: Field required\nmodel_name: Field required\n"
-        "project_config: Extra inputs are not permitted",
+        "message": "train_table_url: Field required\nproject_config: Extra inputs are not permitted",
         "job_id": "job-1",
     }
     assert trainer.calls == []
@@ -313,7 +312,7 @@ def test_a_0_2_4_body_naming_only_its_preset_is_refused(harness: PluginHarness, 
 
     assert events[-1] == {
         "event": "error",
-        "message": "train_table_url: Field required\nmodel_name: Field required",
+        "message": "train_table_url: Field required",
         "job_id": "job-1",
     }
     assert trainer.calls == []
@@ -322,7 +321,7 @@ def test_a_0_2_4_body_naming_only_its_preset_is_refused(harness: PluginHarness, 
 
 def test_a_body_without_a_form_is_refused(harness: PluginHarness, trainer: Trainer) -> None:
     for body in ({"config_id": "gone"}, {"project_name": "Pets"}, {"config_id": "", "title": "x"}):
-        assert harness.run_job(body)[-1]["message"] == "train_table_url: Field required\nmodel_name: Field required"
+        assert harness.run_job(body)[-1]["message"] == "train_table_url: Field required"
     assert trainer.calls == []
 
 
@@ -345,12 +344,12 @@ def test_the_check_answers_the_pages_body_as_compute_asks_it_before_a_run(
     }
     assert answer["page"] == {"class_names": ["cat", "dog", "bird"], "table_project": "Pets"}
 
-    # Refusals, the model's and the plan's: Compute's /run answers 400 with these, one "field: message" per line,
-    # as its detail.
     # The model as it trains: at Image Size when it is given, else at its own size.
     answer = harness.post("/check", json_body=_form(imgsz=64)).json()
     assert answer["facts"]["model"] == "resnet18, 64px, timm's pretrained weights"
 
+    # Refusals, the model's and the plan's: Compute's /run answers 400 with these, one "field: message" per line,
+    # as its detail.
     answer = harness.post("/check", json_body=_form(batch=600)).json()
     assert answer["ok"] is False
     assert answer["problems"] == [{"field": "batch", "message": "Input should be less than or equal to 512"}]
@@ -359,6 +358,38 @@ def test_the_check_answers_the_pages_body_as_compute_asks_it_before_a_run(
     assert answer["problems"] == [
         {"field": "mode", "message": "Training needs a label column: choose Collect, or a table with labels"}
     ]
+
+
+def test_without_a_model_the_check_finds_the_tables_and_a_start_is_refused(
+    harness: PluginHarness, trainer: Trainer
+) -> None:
+    # The page asks the check once a table is chosen, as it opens from a table's action, before a model is picked.
+    answer = harness.post("/check", json_body=_form(model_name="", title="")).json()
+    assert answer == {
+        "ok": False,
+        "problems": [{"field": "model_name", "message": NO_MODEL}],
+        "facts": {
+            "task": "Classification, 3 classes",
+            "image column": "image",
+            "label column": "label",
+            "train rows": 48,
+            "validation rows": 48,
+            "project": "Pets",
+            "run": "first",
+        },
+        "page": {"class_names": ["cat", "dog", "bird"], "table_project": "Pets"},
+    }
+    # What else the check refuses is said beside it.
+    trainer.tables[TRAIN] = Table(TRAIN, columns=["image"], classes=[])
+    answer = harness.post("/check", json_body=_form(model_name="")).json()
+    assert answer["problems"] == [
+        {"field": "mode", "message": "Training needs a label column: choose Collect, or a table with labels"},
+        {"field": "model_name", "message": NO_MODEL},
+    ]
+
+    events = harness.run_job(_dispatched(_form(model_name="", mode="collect")))
+    assert events[-1] == {"event": "error", "message": f"model_name: {NO_MODEL}", "job_id": "job-1"}
+    assert trainer.calls == []
 
 
 def test_a_failure_in_training_fails_the_job_in_words_and_keeps_its_run_linked(

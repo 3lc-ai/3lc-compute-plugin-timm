@@ -9,12 +9,14 @@ from collections.abc import Mapping
 from typing import Any, ClassVar, Literal, get_args
 
 from pydantic import BaseModel, Field, field_validator
-from tlc_plugin_sdk.request import WHEN, RunRequest, is_host_key
+from tlc_plugin_sdk.request import START_ONLY, WHEN, RunRequest, is_host_key
 from tlc_plugin_sdk.shared.tables import table_label
 
 from tlc_plugin_timm.config_store import PRESET_ID
 
 Mode = Literal["train", "collect"]
+#: What a start without a model is refused with.
+NO_MODEL = "Name a timm model: pick one from the list, or name a Hugging Face Hub model (hf-hub:…)"
 #: A field only training uses: Collect runs the model once over the tables, and a body for it drops the field.
 TRAIN_ONLY: dict[str, Any] = {WHEN: {"mode": ["train"]}}
 #: The names the presets of timm's earlier pages give the request's fields.
@@ -75,9 +77,11 @@ class TimmRequest(RunRequest):
     )
     mode: Mode = Field("train", description="What to do; see the modes above")
     model_name: str = Field(
-        min_length=1,
+        "",
         description="The timm model by timm's name (resnet50, vit_small_patch16_224.augreg_in21k), or a model on "
         "the Hugging Face Hub (hf-hub:timm/resnet50.a1_in1k)",
+        # The check finds the tables' task and columns without one; a start needs it.
+        json_schema_extra={START_ONLY: NO_MODEL},
     )
     pretrained_model_url: str = Field(
         "",

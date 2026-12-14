@@ -17,7 +17,7 @@ from conftest import PARAMS_0_2_6, PLUGIN_DIR, ROOT, TRAIN, TRAIN_ONLY, VAL, pag
 from tlc_plugin_sdk.mcp import request_tool, stale_tools
 from tlc_plugin_sdk.request import RequestProblems, validate_request
 
-from tlc_plugin_timm.request import RENAMED, TimmRequest, form_values
+from tlc_plugin_timm.request import NO_MODEL, RENAMED, TimmRequest, form_values
 
 CHECKPOINT = "/models/pets/best.pt"
 ALIASES = {"enabled": True, "overrides": [{"token": "<DATA>", "path": "/data/pets"}]}
@@ -66,10 +66,13 @@ def test_a_train_table_and_a_model_are_all_a_request_needs() -> None:
     assert (request.mode, request.epochs, request.batch, request.workers, request.imgsz) == ("train", 20, 32, 8, None)
     assert (request.lr0, request.auto_augment, request.collection_epoch_start) == (0.001, "rand-m9-mstd0.5", None)
     assert _refusal(train_table_url="") == "train_table_url: String should have at least 1 character"
-    assert _refusal(model_name=" ") == "model_name: String should have at least 1 character"
-    with pytest.raises(RequestProblems) as refused:
-        validate_request(TimmRequest, {"train_table_url": TRAIN})
-    assert str(refused.value) == "model_name: Field required"
+    # The model is a start's: the check finds the tables without one, a start refuses none, and the tool asks for it.
+    assert validate_request(TimmRequest, {"train_table_url": TRAIN}).model_name == ""
+    for empty in ({}, {"model_name": " "}):
+        with pytest.raises(RequestProblems) as refused:
+            validate_request(TimmRequest, {"train_table_url": TRAIN, **empty}, to_start=True)
+        assert str(refused.value) == f"model_name: {NO_MODEL}"
+    assert request_tool(TimmRequest).inputSchema["required"] == ["train_table_url", "model_name"]
 
 
 def test_the_defaults_are_those_0_2_6_s_page_started_with() -> None:
@@ -153,9 +156,7 @@ def test_the_nested_body_of_0_2_6_s_page_is_refused() -> None:
     form = {"model_name": "resnet18", "train_table_url": TRAIN, "params": {**PARAMS_0_2_6, "project_root_url": ROOT}}
     with pytest.raises(RequestProblems) as refused:
         validate_request(TimmRequest, _dispatched({"config_id": "", "project_name": "Pets", "project_config": form}))
-    assert str(refused.value) == (
-        "train_table_url: Field required\nmodel_name: Field required\nproject_config: Extra inputs are not permitted"
-    )
+    assert str(refused.value) == "train_table_url: Field required\nproject_config: Extra inputs are not permitted"
 
 
 def test_the_page_s_earlier_names_are_the_request_s() -> None:

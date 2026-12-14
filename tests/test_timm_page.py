@@ -298,7 +298,7 @@ def test_the_model_picker_lists_popular_models_first_and_says_the_picked_model_s
       document.getElementById('timm-model-dropdown').classList.contains('timm-open'),
       document.getElementById('timm-imgsz').value, document.getElementById('timm-imgsz').placeholder]""")
     # The model's own size is Image Size's placeholder: an empty Image Size trains at it.
-    assert picked == ["vit_small_patch16_224.augreg_in21k", False, "", "256, the model’s own"]
+    assert picked == ["vit_small_patch16_224.augreg_in21k", False, "", "256, the model's own"]
 
     # A name timm can't build says nothing here: the check says why Start waits.
     page.set("#timm-model", "no_such_model")

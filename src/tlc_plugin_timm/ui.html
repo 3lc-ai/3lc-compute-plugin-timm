@@ -582,7 +582,7 @@
         if (asked !== infoAsked || !info || info.error) return;
         modelInfo.textContent = info.num_params_m + 'M parameters · ' + info.image_size + 'px · ' +
           info.num_features + '-dimensional embeddings';
-        if (info.image_size) imgszField.placeholder = info.image_size + ', the model’s own';
+        if (info.image_size) imgszField.placeholder = info.image_size + ", the model's own";
       })
       .catch(function(error) { console.warn('timm: the model’s details did not load', error); });
   }

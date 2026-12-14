@@ -84,6 +84,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Disable Collection keeps the run and the model.** With Disable Collection on, training made no run,
+  so the best model was saved nowhere and the job reported no run. It now makes and completes the run,
+  with each epoch's metrics and the best model; only the per-sample collection is left out.
 - **A training job's progress moves within each epoch.** The job card's bar stood at the start of an
   epoch until the next one began; it now follows the training batches, and while the epoch's
   validation runs its label ends in "Validating".

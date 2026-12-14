@@ -315,19 +315,19 @@ def train(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, A
             on_status(f"Warning: could not create Mixup: {e}")
 
     # ── 3LC Run ──
+    # Made also when collection is disabled: it keeps each epoch's metrics and the best model.
     run = None
-    if not collection_disable:
-        try:
-            run = tlc.init(
-                project_name=project_name,
-                root_url=project_root_url,
-                run_name=run_name,
-                description=f"timm {model_name} training",
-            )
-            on_status(f"3LC Run created: {run_name}")
-            on_status(f"Run URL: {run.url}")
-        except Exception as e:
-            on_status(f"Warning: could not create 3LC Run: {e}")
+    try:
+        run = tlc.init(
+            project_name=project_name,
+            root_url=project_root_url,
+            run_name=run_name,
+            description=f"timm {model_name} training",
+        )
+        on_status(f"3LC Run created: {run_name}")
+        on_status(f"Run URL: {run.url}")
+    except Exception as e:
+        on_status(f"Warning: could not create 3LC Run: {e}")
 
     def _collect_at(collect_model: nn.Module, epoch_tag: int, *, update_status: bool) -> None:
         """Run a per-sample metrics collection pass on the given model.

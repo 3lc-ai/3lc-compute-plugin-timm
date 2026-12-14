@@ -342,6 +342,19 @@ def test_a_run_whose_best_epoch_a_periodic_pass_collected_is_completed(world: Wo
     assert f"Run completed: {world.run.url}" in world.status
 
 
+def test_disable_collection_still_makes_completes_and_keeps_the_run(world: World, tmp_path: Path) -> None:
+    result = _train(world, tmp_path, collection_disable=True, collection_epoch_start="1")
+
+    # Only the per-sample collection is left out: the run gets each epoch's metrics and the best model.
+    assert len(world.inits) == 1
+    run = world.run
+    assert result["run_url"] == run.url
+    assert run.metrics == []
+    assert len(world.logged) == 2
+    assert run.statuses == ["completed"]
+    assert (Path(run.url) / "model" / "best_model.pt").is_file()
+
+
 def test_labels_without_a_value_map_count_classes_from_the_largest_label(world: World, tmp_path: Path) -> None:
     for table in world.tables.values():
         table.value_map = {}

@@ -56,10 +56,11 @@ SHOWN = """() => ({
   help: document.getElementById('timm-mode-help').textContent,
   host: [document.querySelector('[name=project_name]').value, document.querySelector('[name=title]').value],
 })"""
-DROPDOWN = """() => [...document.querySelectorAll('#timm-model-dropdown > div')].map(row =>
-  row.classList.contains('timm-model-family') ? row.textContent
-    : [row.querySelector('.timm-model-name').textContent,
-      (row.querySelector('.timm-model-meta') || {}).textContent || ''])"""
+# The Model field's suggestions: each option's group, name and hint, which the Hub draws as its list.
+OPTIONS = """() => [...document.querySelectorAll('#timm-models option')].map(option =>
+  [option.dataset.group, option.value, option.getAttribute('label') || ''])"""
+LISTED = "() => !document.getElementById('timm-models').hasAttribute('aria-busy')"
+FAILED = "() => !document.getElementById('timm-models-failed').hidden"
 
 
 def _model_info(name: str) -> dict[str, Any]:
@@ -299,33 +300,57 @@ def test_a_start_compute_refuses_is_said_and_start_is_ready_again(harness: Plugi
         assert page.errors == []
 
 
-def test_the_model_picker_lists_popular_models_first_and_says_the_picked_model_s_size(page: PluginPage) -> None:
-    page.frame.click("#timm-model")
-    page.frame.wait_for_function("() => document.querySelector('.timm-model-item')")
-    assert page.frame.evaluate(DROPDOWN) == [
-        "Popular",
-        ["resnet50.a1_in1k", "224px · ImageNet-1k"],
-        ["vit_small_patch16_224.augreg_in21k", "224px · ImageNet-21k"],
-        "convnext",
-        ["convnext_atto.d2_in1k", "288px"],
-        "resnet",
-        ["resnet18.a1_in1k", "224px · ImageNet-1k"],
+def test_the_model_field_suggests_popular_models_first_and_says_the_picked_model_s_size(page: PluginPage) -> None:
+    page.frame.wait_for_function(LISTED)
+    assert page.frame.evaluate("document.getElementById('timm-model').getAttribute('list')") == "timm-models"
+    assert page.frame.evaluate(OPTIONS) == [
+        ["Popular", "resnet50.a1_in1k", "224px · ImageNet-1k"],
+        ["Popular", "vit_small_patch16_224.augreg_in21k", "224px · ImageNet-21k"],
+        ["convnext", "convnext_atto.d2_in1k", "288px"],
+        ["resnet", "resnet18.a1_in1k", "224px · ImageNet-1k"],
     ]
-    page.frame.fill("#timm-model", "vit")
-    assert page.frame.evaluate(DROPDOWN) == ["vit", ["vit_small_patch16_224.augreg_in21k", "224px · ImageNet-21k"]]
+    assert not page.frame.evaluate(FAILED)
 
-    page.frame.click(".timm-model-item:has-text('vit_small')")
+    # A pick from the list writes the name and fires input and change, as this does.
+    page.set("#timm-model", "vit_small_patch16_224.augreg_in21k")
     page.frame.wait_for_function(_info(INFO_LINE))
-    picked = page.frame.evaluate("""() => [document.getElementById('timm-model').value,
-      document.getElementById('timm-model-dropdown').classList.contains('timm-open'),
-      document.getElementById('timm-imgsz').value, document.getElementById('timm-imgsz').placeholder]""")
+    picked = page.frame.evaluate("""() => [document.getElementById('timm-imgsz').value,
+      document.getElementById('timm-imgsz').placeholder]""")
     # The model's own size is Image Size's placeholder: an empty Image Size trains at it.
-    assert picked == ["vit_small_patch16_224.augreg_in21k", False, "", "256, the model's own"]
+    assert picked == ["", "256, the model's own"]
 
     # A name timm can't build says nothing here: the check says why Start waits.
     page.set("#timm-model", "no_such_model")
     page.frame.wait_for_function(_info(""))
     assert page.frame.evaluate("() => document.getElementById('timm-imgsz').placeholder") == "The model's own"
+
+
+def test_a_model_list_that_did_not_load_says_so_and_the_field_asks_again(
+    harness: PluginHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[str] = []
+
+    def list_models() -> list[dict[str, Any]]:
+        asked.append("models")
+        if len(asked) < 3:
+            message = "timm is not installed yet"
+            raise RuntimeError(message)
+        return MODELS
+
+    monkeypatch.setattr(routes, "list_models", list_models)
+    with open_page(harness) as page:
+        page.frame.wait_for_function(FAILED)
+        assert page.frame.evaluate(LISTED), "the list stops saying Loading…"
+        assert page.frame.evaluate(OPTIONS) == []
+
+        # Focus asks again; a click on the field it is in asks again after that fails too.
+        page.frame.focus("#timm-model")
+        page.frame.wait_for_function(FAILED)
+        assert asked == ["models", "models"]
+        page.frame.click("#timm-model")
+        page.frame.wait_for_function(f"() => ({OPTIONS})().length === {len(MODELS)}")
+        assert not page.frame.evaluate(FAILED)
+        assert asked == ["models", "models", "models"]
 
 
 def test_the_host_s_project_is_the_typed_one_else_the_train_table_s(page: PluginPage) -> None:

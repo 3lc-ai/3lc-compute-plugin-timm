@@ -39,6 +39,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Training table and Validation table are the Hub's table field (`<tlc-table-field>`).** Browse…, or a
   double-click in the empty field, opens Browse Tables, which opens at the field's table and tags the table
   the other field holds.
+- **The Model field's list is the Hub's.** On a Hub 1.4 or later a click, ArrowDown or typing opens the
+  Hub's list of timm's models, the popular ones first and then by family, each with its size and the data
+  it was pretrained on; typing narrows it, and any name timm knows is still taken. A Hub before 1.4 shows
+  the browser's own list. The list says "Loading…" while the models load; when they can't, the line under
+  the field says so, and a click on the field asks again. It replaces the page's own picker.
 - **The Browse panel under Pretrained Model URL is the SDK's file chooser:** a Location line, a path bar
   that follows the browsing, a click that opens a folder or picks the file, the keyboard; and a
   double-click in the empty field opens it.

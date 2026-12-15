@@ -63,7 +63,7 @@ class TimmPlugin(ComputePlugin):
             stamp_last_run(request.config_id)
 
     def get_route_handlers(self) -> list[Any]:
-        """Serve the model picker's and the preset bar's routes, and the SDK's ``/browse`` for the checkpoint's
+        """Serve the Model field's and the preset bar's routes, and the SDK's ``/browse`` for the checkpoint's
         chooser."""
         from tlc_plugin_sdk.shared.data_source_routes import data_source_route_handlers
 

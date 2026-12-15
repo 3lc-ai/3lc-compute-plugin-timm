@@ -8,43 +8,6 @@
 .timm-title { display: flex; align-items: center; gap: 10px; }
 .timm-mark { width: 26px; height: 26px; flex: none; }
 
-/* The model picker: timm's models under the Model field, searched as it is typed in. */
-.timm-model-search { position: relative; }
-.timm-model-dropdown {
-  position: absolute; top: 100%; left: 0; right: 0; z-index: 100;
-  background: var(--bg-card); border: 1px solid var(--border-light);
-  border-radius: 6px; max-height: 300px; overflow-y: auto;
-  box-shadow: var(--shadow-md); display: none;
-}
-.timm-model-dropdown.timm-open { display: block; }
-.timm-model-status {
-  display: flex; align-items: center; gap: 8px;
-  padding: 12px; color: var(--text-muted); font-size: 11px;
-}
-.timm-model-spinner {
-  width: 12px; height: 12px; flex-shrink: 0;
-  border: 2px solid var(--border-light); border-top-color: var(--accent);
-  border-radius: 50%; animation: timm-model-spin .8s linear infinite;
-}
-@keyframes timm-model-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .timm-model-spinner { animation: none; } }
-.timm-model-item {
-  padding: 6px 12px; cursor: pointer; font-size: 11px;
-  display: flex; align-items: center; gap: 8px;
-  transition: background .12s;
-}
-.timm-model-item:hover:not(.timm-model-selected) { background: var(--row-hover-bg); }
-.timm-model-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.timm-model-meta { color: var(--text-muted); font-size: 10px; white-space: nowrap; }
-.timm-model-family {
-  font-size: 9px; font-weight: 700; text-transform: uppercase;
-  letter-spacing: .06em; color: var(--text-muted);
-  padding: 8px 12px 3px; border-top: 1px solid var(--border-light);
-}
-.timm-model-family:first-child { border-top: none; }
-.timm-model-popular .timm-model-name { font-weight: 600; }
-.timm-model-selected { background: var(--row-selected-bg, var(--accent-light)); }
-
 /* A checkbox and its label on one line. */
 .timm-check { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; font-size: 12px; }
 .timm-check label { cursor: pointer; }
@@ -121,13 +84,12 @@
     <div class="plugin-form-grid">
       <div class="form-group">
         <label class="form-label required" for="timm-model">Model</label>
-        <div class="timm-model-search">
-          <input type="text" id="timm-model" name="model_name" class="form-control" required data-needs="Choose a model"
-                 placeholder="Search models (e.g. resnet50, vit)…" spellcheck="false" role="combobox"
-                 aria-autocomplete="list" aria-expanded="false" aria-controls="timm-model-dropdown">
-          <div id="timm-model-dropdown" class="timm-model-dropdown" role="listbox" aria-label="timm models"></div>
-        </div>
+        <input type="text" id="timm-model" name="model_name" class="form-control" required data-needs="Choose a model"
+               placeholder="Search models (e.g. resnet50, vit)…" spellcheck="false" list="timm-models">
+        <!-- timm's models, the popular ones first, then by family: the Hub draws them as the field's list. -->
+        <datalist id="timm-models" aria-busy="true"></datalist>
         <div class="form-help" id="timm-model-info"></div>
+        <div class="form-help" id="timm-models-failed" role="status" hidden>Couldn’t load timm’s models. Click the field to try again, or type a model’s name.</div>
         <div class="form-help">Search by name or family (resnet, vit, efficientnet); popular models come first. A Hugging Face Hub model is hf-hub:timm/….</div>
       </div>
       <div class="form-group">
@@ -435,138 +397,51 @@
     fire(val);
   });
 
-  /* ── The model picker: timm's models, the popular ones first, then by family ── */
-  var dropdown = document.getElementById('timm-model-dropdown');
+  /* ── The model list: timm's models as the Model field's suggestions, the popular ones first, then by family ── */
+  var modelList = document.getElementById('timm-models');
+  var modelsFailed = document.getElementById('timm-models-failed');
   var modelInfo = document.getElementById('timm-model-info');
   var IMGSZ_PLACEHOLDER = imgszField.placeholder;
-  var models = null, modelsLoading = false, modelsFailed = false, infoAsked = 0;
+  var modelsListed = false, modelsLoading = false, infoAsked = 0;
 
-  function open(on) {
-    dropdown.classList.toggle('timm-open', on);
-    modelField.setAttribute('aria-expanded', String(on));
+  function modelOption(model, group) {
+    var option = document.createElement('option');
+    option.value = model.name;
+    var hint = [model.image_size ? model.image_size + 'px' : '', model.dataset || ''].filter(Boolean).join(' · ');
+    if (hint) option.label = hint;
+    option.setAttribute('data-group', group);
+    return option;
   }
 
   function loadModels() {
-    // Page load, focus and typing share one request while the worker starts.
-    if (models !== null || modelsLoading) return;
+    // Page load and a click after a failure share one request while the worker starts.
+    if (modelsListed || modelsLoading) return;
     modelsLoading = true;
-    modelsFailed = false;
-    modelField.setAttribute('aria-busy', 'true');
-    if (dropdown.classList.contains('timm-open')) filterModels();
+    modelsFailed.hidden = true;
+    modelList.setAttribute('aria-busy', 'true');
     API.authFetch('/api/plugins/timm/models', { timeout: MODELS_TIMEOUT_MS })
       .then(function(response) { return response.ok ? response.json() : null; })
       .then(function(listed) {
         if (!Array.isArray(listed)) throw new Error('no model list');
-        models = listed;
+        var options = document.createDocumentFragment(), families = {};
+        listed.forEach(function(model) {
+          if (model.popular) options.appendChild(modelOption(model, 'Popular'));
+          else (families[model.family] = families[model.family] || []).push(model);
+        });
+        Object.keys(families).sort().forEach(function(family) {
+          families[family].forEach(function(model) { options.appendChild(modelOption(model, family)); });
+        });
+        modelList.replaceChildren(options);
+        modelsListed = true;
       })
       .catch(function(error) {
-        modelsFailed = true;
+        modelsFailed.hidden = false;
         console.warn('timm: the model list did not load', error);
       })
       .finally(function() {
         modelsLoading = false;
-        modelField.removeAttribute('aria-busy');
-        // The latest query, without opening a picker the person has closed.
-        if (dropdown.classList.contains('timm-open')) filterModels();
+        modelList.removeAttribute('aria-busy');
       });
-  }
-
-  function modelStatus(message, loading, retry) {
-    dropdown.textContent = '';
-    var row = document.createElement('div');
-    row.className = 'timm-model-status';
-    row.setAttribute('role', 'status');
-    if (loading) {
-      var spinner = document.createElement('span');
-      spinner.className = 'timm-model-spinner';
-      spinner.setAttribute('aria-hidden', 'true');
-      row.appendChild(spinner);
-    }
-    var text = document.createElement('span');
-    text.textContent = message;
-    row.appendChild(text);
-    if (retry) {
-      var button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'btn btn-sm btn-secondary';
-      button.textContent = 'Retry';
-      button.addEventListener('click', function(event) {
-        event.stopPropagation();
-        loadModels();
-      });
-      row.appendChild(button);
-    }
-    dropdown.appendChild(row);
-    open(true);
-  }
-
-  function familyLabel(name) {
-    var label = document.createElement('div');
-    label.className = 'timm-model-family';
-    label.textContent = name;
-    return label;
-  }
-
-  function modelItem(model, popular) {
-    var item = document.createElement('div');
-    var selected = modelField.value === model.name;
-    item.className = 'timm-model-item' + (popular ? ' timm-model-popular' : '') + (selected ? ' timm-model-selected' : '');
-    item.setAttribute('role', 'option');
-    item.setAttribute('aria-selected', String(selected));
-    var name = document.createElement('span');
-    name.className = 'timm-model-name';
-    name.textContent = model.name;
-    item.appendChild(name);
-    var meta = [model.image_size ? model.image_size + 'px' : '', model.dataset || ''].filter(Boolean);
-    if (meta.length) {
-      var metaSpan = document.createElement('span');
-      metaSpan.className = 'timm-model-meta';
-      metaSpan.textContent = meta.join(' · ');
-      item.appendChild(metaSpan);
-    }
-    item.title = [model.name,
-      model.image_size ? 'Input: ' + model.image_size + '×' + model.image_size : '',
-      model.num_classes ? 'Classes: ' + model.num_classes : '',
-      model.dataset ? 'Pretrained: ' + model.dataset : '',
-      'Family: ' + model.family].filter(Boolean).join('\n');
-    item.addEventListener('click', function() { pickModel(model.name); });
-    return item;
-  }
-
-  function filterModels() {
-    var query = modelField.value.trim().toLowerCase();
-    if (models === null) {
-      modelStatus(modelsFailed ? 'Couldn’t load models.' : 'Loading models…', !modelsFailed, modelsFailed);
-      return;
-    }
-    var found = !query ? models : models.filter(function(model) {
-      return model.name.toLowerCase().indexOf(query) !== -1 || model.family.toLowerCase().indexOf(query) !== -1;
-    });
-    if (!found.length) {
-      modelStatus(query && models.length ? 'No models match your search.' : 'No models available.');
-      return;
-    }
-    dropdown.textContent = '';
-    // Without a query: the popular models, then up to 20 others by family; with one, up to 50 matches by family.
-    var popular = query ? [] : found.filter(function(model) { return model.popular; });
-    var others = found.filter(function(model) { return query || !model.popular; }).slice(0, query ? 50 : 20);
-    if (popular.length) {
-      dropdown.appendChild(familyLabel('Popular'));
-      popular.forEach(function(model) { dropdown.appendChild(modelItem(model, true)); });
-    }
-    var families = {};
-    others.forEach(function(model) { (families[model.family] = families[model.family] || []).push(model); });
-    Object.keys(families).sort().forEach(function(family) {
-      dropdown.appendChild(familyLabel(family));
-      families[family].forEach(function(model) { dropdown.appendChild(modelItem(model, false)); });
-    });
-    open(true);
-  }
-
-  function pickModel(name) {
-    modelField.value = name;
-    open(false);
-    fire(modelField);
   }
 
   // The model's size, parameters and embedding width under the field, and its size as Image Size's placeholder; a
@@ -587,16 +462,9 @@
       .catch(function(error) { console.warn('timm: the model’s details did not load', error); });
   }
 
-  modelField.addEventListener('focus', function() {
-    loadModels();
-    filterModels();
-  });
-  modelField.addEventListener('input', function() { if (document.activeElement === modelField) filterModels(); });
+  modelField.addEventListener('focus', loadModels);
+  modelField.addEventListener('click', loadModels);
   modelField.addEventListener('change', showModelInfo);
-  modelField.addEventListener('keydown', function(event) { if (event.key === 'Escape') open(false); });
-  document.addEventListener('click', function(event) {
-    if (!dropdown.contains(event.target) && event.target !== modelField) open(false);
-  });
 
   /* ── What the check found: the task and classes, the columns and rows, and the model ── */
   var taskBadge = document.getElementById('timm-task');

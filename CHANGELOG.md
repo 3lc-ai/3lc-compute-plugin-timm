@@ -96,8 +96,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   revisions.
 - **A training job whose run can't be made fails before training**, where it trained on with no run to
   keep the model or the metrics in.
-- **A job that fails says what to do**: "Training ran out of memory: lower Batch Size or Image Size", or to
-  try again and see the Compute Service's log, where the trace is. It said the error's own text.
+- **A job that fails says what to do**: "Training ran out of memory: lower Batch Size or Image Size"; for a
+  Pretrained Model URL whose weights don't fit the model, "The checkpoint … doesn't fit resnet50: set Model to
+  the model it was trained as, or Pretrained Model URL to one that fits"; else to try again and see the Compute
+  Service's log, where the trace is. It said the error's own text.
 - **The job's fields have the names the YOLO plugin uses**: `workers`, `batch`, `imgsz`, `lr0`, `erasing`,
   `collection_epoch_interval`, `image_embeddings_keep_full`, `project` and `run`; the page's fields have
   them too. A preset 0.2.6 saved keeps its own names, and the page reads both.

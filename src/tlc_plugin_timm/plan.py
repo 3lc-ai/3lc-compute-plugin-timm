@@ -106,9 +106,10 @@ class Plan:
         """Train or collect as planned, reporting through ``ctx`` as the trainer goes.
 
         The run is the job's result and its ``run`` output as soon as the trainer makes it. A failure says what the
-        run kept, then fails the job with a sentence, the trainer's own when it has one (``JobFailed``); a stop says
-        what the run kept. A job that ends records on the
-        run the request it ran (``3LC/form``), with the tables' resolved revisions.
+        run kept, then fails the job with a sentence: the trainer's own when it has one (its ``JobFailed``, raised as
+        it is), else the plugin's, raised while handling the error, so that each failure carries the error it was
+        worded from for the worker. A stop says what the run kept. A job that ends records on the run the request it
+        ran (``3LC/form``), with the tables' resolved revisions.
         """
         from tlc_plugin_sdk.shared.naming import generate_name
 
@@ -125,7 +126,7 @@ class Plan:
             if report.run is not None:
                 ctx.output("summary", self.summary(report, failed=True))
             if isinstance(error, JobFailed):
-                ctx.fail(str(error))
+                raise
             if "out of memory" in str(error).lower():
                 ctx.fail(f"{self.doing} ran out of memory: {SMALLER}")
             ctx.fail(f"{self.doing} failed: {TRY_AGAIN}")

@@ -124,7 +124,11 @@ def _model(plan: Plan, on_status: Callable[[str], None], *, training: bool) -> n
     """The model with a classifier for the plan's classes, from timm's pretrained weights or the checkpoint.
 
     Training starts a new classifier for a checkpoint whose classifier has another class count; collection, which
-    would predict with a classifier never trained, fails as the load does.
+    would predict with a classifier never trained, needs the checkpoint's to be for the plan's classes.
+
+    Raises:
+        JobFailed: When the checkpoint's weights don't fit the model, in the plugin's words; torch's are its cause.
+
     """
     import timm
 
@@ -146,7 +150,18 @@ def _model(plan: Plan, on_status: Callable[[str], None], *, training: bool) -> n
         state = state["model"]
     if training:
         state = _without_mismatched_classifier(model, state, on_status)
-    model.load_state_dict(state, strict=False)
+    try:
+        model.load_state_dict(state, strict=False)
+    except RuntimeError as error:
+        # What training doesn't fit is another architecture's weights; collection keeps the checkpoint's classifier.
+        fits = request.model_name
+        if not training and plan.num_classes:
+            fits += f" for {plan.num_classes} classes"
+        msg = (
+            f"The checkpoint {checkpoint} doesn't fit {fits}: set Model to the model it was trained as, or "
+            "Pretrained Model URL to one that fits"
+        )
+        raise JobFailed(msg) from error
     on_status("Loaded pretrained weights successfully")
     return model
 

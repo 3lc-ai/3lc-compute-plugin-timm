@@ -416,6 +416,32 @@ def test_a_failure_in_training_fails_the_job_in_words_and_keeps_its_run_linked(
     assert harness.run_job(_dispatched(FORM))[-1]["message"] == unreadable
 
 
+def test_a_failure_carries_the_error_it_was_worded_from(
+    harness: PluginHarness, trainer: Trainer, tmp_path: Path
+) -> None:
+    # The worker can say that error's first line among the job's log lines, where the sentence may only say to try
+    # again.
+    def failed_with(failure: Exception) -> JobFailed:
+        trainer.failure = failure
+        body = _dispatched(FORM)
+        ctx = JobContext("job-1", body, tmp_path, sink=lambda event: None, cancel_event=threading.Event())
+        ctx.request = validate_request(TimmRequest, body)
+        with pytest.raises(JobFailed) as failed:
+            harness.plugin.run_job(ctx)
+        return failed.value
+
+    error = ValueError("a tensor of the wrong shape")
+    failed = failed_with(error)
+    assert str(failed) == "Training failed: try again, and see the Compute Service's log if it fails again"
+    assert (failed.__context__, failed.__suppress_context__) == (error, False)
+
+    # The trainer's own sentence fails the job as it raised it, with its cause.
+    mismatch = RuntimeError("Error(s) in loading state_dict for ResNet")
+    worded = JobFailed("The checkpoint /models/other.pt doesn't fit resnet18: set Model to the model it was trained as")
+    worded.__cause__ = mismatch
+    assert failed_with(worded) is worded
+
+
 def test_a_training_whose_losses_diverged_ends_with_its_run_and_the_metrics_that_are_numbers(
     harness: PluginHarness, trainer: Trainer
 ) -> None:

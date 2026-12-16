@@ -341,11 +341,30 @@ def test_collect_runs_the_checkpoint_on_both_tables(world: World, tmp_path: Path
     assert not (Path(run.url) / "model").exists()
 
 
+FITS = "set Model to the model it was trained as, or Pretrained Model URL to one that fits"
+
+
 def test_collect_refuses_a_checkpoint_for_another_class_count(world: World, tmp_path: Path) -> None:
     # Training starts a new classifier for such a checkpoint; collection would have to predict with one never
-    # trained, so the load fails as torch words it, before any run is made.
-    with pytest.raises(RuntimeError, match=r"size mismatch for fc\.weight"):
-        _collect(world, tmp_path, pretrained_model_url=_checkpoint(tmp_path, classes=5))
+    # trained, so the load fails, in the plugin's words, before any run is made. torch's words are the cause.
+    checkpoint = _checkpoint(tmp_path, classes=5)
+    with pytest.raises(JobFailed) as failed:
+        _collect(world, tmp_path, pretrained_model_url=checkpoint)
+    assert str(failed.value) == f"The checkpoint {checkpoint} doesn't fit resnet18 for 2 classes: {FITS}"
+    assert "size mismatch for fc.weight" in str(failed.value.__cause__)
+    assert world.inits == []
+
+
+def test_a_checkpoint_of_another_architecture_fails_training_in_the_plugins_words(world: World, tmp_path: Path) -> None:
+    # A resnet18 checkpoint with a stem of another shape, as another architecture's weights under the same names.
+    state = timm.create_model("resnet18", pretrained=False, num_classes=2).state_dict()
+    state["conv1.weight"] = torch.zeros(64, 3, 3, 3)
+    checkpoint = tmp_path / "another.pt"
+    torch.save(state, checkpoint)
+    with pytest.raises(JobFailed) as failed:
+        _train(world, tmp_path, pretrained_model_url=str(checkpoint))
+    assert str(failed.value) == f"The checkpoint {checkpoint} doesn't fit resnet18: {FITS}"
+    assert "size mismatch for conv1.weight" in str(failed.value.__cause__)
     assert world.inits == []
 
 

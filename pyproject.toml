@@ -13,7 +13,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "3lc-compute-plugin-timm"
-version = "0.2.8"
+version = "0.3.0"
 description = "timm image-classification training plugin for the 3LC compute service."
 readme = "README-wheel.md"
 requires-python = ">=3.11"
@@ -25,7 +25,7 @@ license = "Apache-2.0"
 # those lines resolve; the release job writes the release floors (scripts/release_floors.py).
 dependencies = [
     "3lc>=3.5.0.dev0,<4.0.0",
-    "3lc-compute-plugin-sdk>=0.7.0.dev0,<0.9.0",
+    "3lc-compute-plugin-sdk>=0.9.0.dev0,<0.10.0",
 ]
 
 # The plugin's heavy stack — installed ONLY into the provisioned venv (uv sync --extra timm, or

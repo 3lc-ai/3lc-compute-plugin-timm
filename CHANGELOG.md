@@ -5,7 +5,7 @@ All notable changes to `3lc-compute-plugin-timm` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.0] - Unreleased
 
 ### Added
 
@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Requires plugin SDK 0.7 or 0.8 (`3lc-compute-plugin-sdk>=0.7.0.dev0,<0.9.0`), Compute Service 1.3.0
+- **Requires a Compute Service 1.4 or later, plugin SDK 0.9 (`3lc-compute-plugin-sdk>=0.9.0.dev0,<0.10.0`)
   and Hub 1.3.0** (`min_service_version`, `min_frontend_version`). The plugin's workers get the SDK's
   worker, whose job outcome survives a controller that disconnects or restarts mid-run; the page uses the
   runtime's check, start button and fields per mode, and the Hub's table fields and job list.
@@ -44,9 +44,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it was pretrained on; typing narrows it, and any name timm knows is still taken. A Hub before 1.4 shows
   the browser's own list. The list says "Loading…" while the models load; when they can't, the line under
   the field says so, and a click on the field asks again. It replaces the page's own picker.
-- **The Browse panel under Pretrained Model URL is the SDK's file chooser:** a Location line, a path bar
-  that follows the browsing, a click that opens a folder or picks the file, the keyboard; and a
-  double-click in the empty field opens it.
 - **Picking a model leaves Image Size as it is.** An empty Image Size trains at the model's own size, which
   its placeholder shows once the model's details are in; a preset's Image Size stays when it is picked.
 - **Opened from a table**, the page starts a new setup on it: the first table trains, a second validates.
@@ -75,19 +72,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ("Mode: Training needs a label column: choose Collect, or a table with labels"). Any model name is
   accepted, listed or not, if timm knows it. This replaces the "Please select…" alerts. A press sends one
   run request: Start waits until it answers, and a start Compute refuses anyway is said in a toast.
-- **Swap ⇅ is disabled while both table fields are empty**, and says so in its tooltip.
 - **The Training table and Model are marked required** in the Hub's style: a red * on the label, and a
   red wash while the field is empty.
-
-#### Data movement
-
-- **The manifest declares the data a run reads.** `[runtime] data_inputs` names the train and val
-  table URLs and the pretrained checkpoint in the run body, so a Hub that plans data movement asks
-  where that data is for the chosen machine (this computer or a GPU node) before the run starts.
-- **The "Read this data from somewhere else for this run" card.** It checked only the host's disk
-  and saved an alias override with the config, which then applied to every later run of that config.
-  The Hub's run dialog now asks where a table's data is when the target cannot find it, and the SDK
-  worker applies the answer around the job. An override saved with an older config is ignored.
 
 #### Starting a job
 
@@ -117,15 +103,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   them too. A preset 0.2.6 saved keeps its own names, and the page reads both.
 
 #### Other changes
-- Require 3lc `>=3.5.0.dev0,<4.0.0` and plugin SDK `>=0.7.0.dev0,<0.9.0`, resolved from the `staging`
+- Require 3lc `>=3.5.0.dev0,<4.0.0` and plugin SDK `>=0.9.0.dev0,<0.10.0`, resolved from the `staging`
   index; the release job writes the release floors.
-- CI runs on pull requests into, and pushes to, `config-service-poc` as well as `main`.
-- Resolve the plugin SDK from the explicit `staging` index declared in `pyproject.toml`; developers and CI
-  need only `UV_INDEX_STAGING_USERNAME` / `UV_INDEX_STAGING_PASSWORD`.
-- Stamp and validate package and manifest versions together before publication.
-- Manual builds publish only to private CloudRepo when explicitly requested.
-- Runs are created under the project root the job carries (`ctx.project_root_url`), not the worker's
-  configured root.
 
 ### Removed
 
@@ -174,6 +153,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A run no longer reads a table by another table's columns.** The page sent the task and columns it had
   detected for the table chosen before, until detection answered for the new one, and for good when it
   failed. The job now finds them in the table it runs on.
+
+## [Unreleased]
+
+### Changed
+
+#### The page
+
+- **The Browse panel under Pretrained Model URL is the SDK's file chooser:** a Location line, a path bar
+  that follows the browsing, a click that opens a folder or picks the file, the keyboard; and a
+  double-click in the empty field opens it.
+
+#### Actions that cannot run yet
+
+- **Swap ⇅ is disabled while both table fields are empty**, and says so in its tooltip.
+
+#### Data movement
+
+- **The manifest declares the data a run reads.** `[runtime] data_inputs` names the train and val
+  table URLs and the pretrained checkpoint in the run body, so a Hub that plans data movement asks
+  where that data is for the chosen machine (this computer or a GPU node) before the run starts.
+- **The "Read this data from somewhere else for this run" card.** It checked only the host's disk
+  and saved an alias override with the config, which then applied to every later run of that config.
+  The Hub's run dialog now asks where a table's data is when the target cannot find it, and the SDK
+  worker applies the answer around the job. An override saved with an older config is ignored.
+
+#### Other changes
+- CI runs on pull requests into, and pushes to, `config-service-poc` as well as `main`.
+- Resolve the plugin SDK from the explicit `staging` index declared in `pyproject.toml`; developers and CI
+  need only `UV_INDEX_STAGING_USERNAME` / `UV_INDEX_STAGING_PASSWORD`.
+- Stamp and validate package and manifest versions together before publication.
+- Manual builds publish only to private CloudRepo when explicitly requested.
+- Runs are created under the project root the job carries (`ctx.project_root_url`), not the worker's
+  configured root.
 
 ## [0.2.6] - 2026-09-11
 

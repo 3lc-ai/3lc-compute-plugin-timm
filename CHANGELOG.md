@@ -109,6 +109,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 - `/detect-task`: the job's check reads the table's task, columns and project.
+- `GET /configs/{id}`, `GET /models?pretrained=` and the plugin's own `GET /compute`, which only pointed to
+  the plugin's routes: `GET /configs` lists each preset with its values, `GET /models` lists the models with
+  pretrained weights, and `/compute` answers as it does for a plugin without one.
 
 ### Fixed
 

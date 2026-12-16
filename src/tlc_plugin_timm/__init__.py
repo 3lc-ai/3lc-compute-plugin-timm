@@ -11,26 +11,13 @@ from typing import TYPE_CHECKING, Any
 from tlc_plugin_sdk import ComputePlugin
 
 from tlc_plugin_timm import routes as _routes
+from tlc_plugin_timm.config_store import stamp_last_run
 from tlc_plugin_timm.plan import plan_training
 from tlc_plugin_timm.request import TimmRequest
 
 if TYPE_CHECKING:
     from tlc_plugin_sdk.job_context import JobContext
     from tlc_plugin_sdk.request import Checked
-
-
-def _stamp_last_run(config_id: str) -> None:
-    """Record that the preset ``config_id`` was used for a finished run (best-effort, as the list shows it).
-
-    A worker on another machine has its own store, where the preset is not: the stamp then lands nowhere, and the
-    run is not failed for it.
-    """
-    if not config_id:
-        return
-    from tlc_plugin_timm.config_store import config_store
-
-    with contextlib.suppress(Exception):
-        config_store().update_last_run(config_id)
 
 
 class TimmPlugin(ComputePlugin):
@@ -50,14 +37,13 @@ class TimmPlugin(ComputePlugin):
             load_timm()
 
     def get_ui_fragment(self) -> str:
-        """The page, with the shared scripts of its checkpoint picker and its preset bar."""
+        """The page, with the shared script of its preset bar; ``/ui`` adds the checkpoint's chooser."""
         if self._ui_cache is None:
-            from tlc_plugin_sdk.shared.data_source_ui import data_source_ui_script
             from tlc_plugin_sdk.shared.preset_ui import preset_ui_script
             from tlc_plugin_sdk.shared.ui_inject import inject_scripts
 
             raw = (Path(__file__).resolve().parent / "ui.html").read_text(encoding="utf-8")
-            self._ui_cache = inject_scripts(raw, data_source_ui_script(), preset_ui_script())
+            self._ui_cache = inject_scripts(raw, preset_ui_script())
         return self._ui_cache
 
     def check(self, request: TimmRequest) -> Checked:
@@ -74,10 +60,11 @@ class TimmPlugin(ComputePlugin):
         plan = plan_training(request, host_project=str(ctx.params.get("project_name") or "").strip())
         plan.make(ctx)
         if not ctx.cancelled:
-            _stamp_last_run(request.config_id)
+            stamp_last_run(request.config_id)
 
     def get_route_handlers(self) -> list[Any]:
-        """Serve the page's routes, and the SDK's ``/browse`` for the checkpoint picker."""
+        """Serve the model picker's and the preset bar's routes, and the SDK's ``/browse`` for the checkpoint's
+        chooser."""
         from tlc_plugin_sdk.shared.data_source_routes import data_source_route_handlers
 
         return [*_routes.get_route_handlers(), *data_source_route_handlers()]

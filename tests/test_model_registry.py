@@ -68,3 +68,15 @@ def test_a_failed_listing_is_asked_again(timm: FakeTimm) -> None:
     ]
     assert model_registry.list_models() is models
     assert timm.calls == 2
+
+
+def test_a_model_timm_cant_build_is_said_without_timm_s_words(timm: FakeTimm) -> None:
+    def create_model(name: str, *, pretrained: bool) -> Any:
+        msg = f"Unknown model ({name}) at /private/cache"
+        raise RuntimeError(msg)
+
+    timm.create_model = create_model  # type: ignore[attr-defined]
+    assert model_registry.get_model_info("no_such_model") == {
+        "name": "no_such_model",
+        "error": "timm can't build a model of this name",
+    }

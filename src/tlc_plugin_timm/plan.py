@@ -14,6 +14,7 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from tlc_plugin_sdk.job_context import JobFailed
 from tlc_plugin_sdk.request import TRY_AGAIN, Checked, RequestProblems
 from tlc_plugin_sdk.shared.tables import open_table, table_label
 from tlc_plugin_sdk.shared.url_utils import name_of
@@ -30,7 +31,7 @@ logger = logging.getLogger(__name__)
 #: The prefixes of a model timm reads from elsewhere than its own list: the Hugging Face Hub, or a folder.
 SOURCES = ("hf-hub:", "hf_hub:", "local-dir:")
 #: What a job that ran out of memory asks a person to do.
-SMALLER = "lower Batch or Image Size"
+SMALLER = "lower Batch Size or Image Size"
 #: The words a metric card gives each metric an epoch reports.
 METRIC_LABELS = {
     "train_loss": "Training loss",
@@ -63,27 +64,29 @@ class Plan:
     classes: list[str]  #: The class names by number; empty when only the label values count them.
     num_classes: int  #: 0 without labels.
     model_size: int | None  #: The model's own input size; ``None`` when timm's list doesn't know the model.
-    weights: str  #: What the model starts from, in words.
+    weights: str  #: What the model starts from, in words; ``""`` for a check without a model.
     rows: int  #: The rows a training pass draws from (those of weight above 0 with Exclude Zero), or all.
     project: str  #: The 3LC project the run goes into; ``""`` when the table names none.
 
     def facts(self) -> dict[str, Any]:
-        """What the check answers, for the page and the approval card."""
+        """What the check answers, for the page and the approval card; the model only once one is named."""
         if not self.label_column:
             task = "No labels: Collect only"
         elif self.classes:
             task = f"Classification, {self.num_classes} classes"
         else:
             task = f"Classification, {self.num_classes} classes, from the label values"
-        size = f", {self.model_size}px" if self.model_size else ""
         facts: dict[str, Any] = {
             "task": task,
             "image column": self.image_column,
             "label column": self.label_column or "none",
             "train rows": self.rows,
             "validation rows": len(self.val) if self.val is not None else "the training table",
-            "model": f"{self.request.model_name}{size}, {self.weights}",
         }
+        if self.request.model_name:
+            trained_at = self.request.imgsz or self.model_size
+            size = f", {trained_at}px" if trained_at else ""
+            facts["model"] = f"{self.request.model_name}{size}, {self.weights}"
         if self.project:
             facts["project"] = self.project
         facts["run"] = self.request.run or "a new name"
@@ -103,7 +106,8 @@ class Plan:
         """Train or collect as planned, reporting through ``ctx`` as the trainer goes.
 
         The run is the job's result and its ``run`` output as soon as the trainer makes it. A failure says what the
-        run kept, then fails the job with a sentence; a stop says what the run kept. A job that ends records on the
+        run kept, then fails the job with a sentence, the trainer's own when it has one (``JobFailed``); a stop says
+        what the run kept. A job that ends records on the
         run the request it ran (``3LC/form``), with the tables' resolved revisions.
         """
         from tlc_plugin_sdk.shared.naming import generate_name
@@ -120,12 +124,13 @@ class Plan:
             logger.exception("%s failed", self.doing)
             if report.run is not None:
                 ctx.output("summary", self.summary(report, failed=True))
+            if isinstance(error, JobFailed):
+                ctx.fail(str(error))
             if "out of memory" in str(error).lower():
                 ctx.fail(f"{self.doing} ran out of memory: {SMALLER}")
             ctx.fail(f"{self.doing} failed: {TRY_AGAIN}")
         report.found(outcome.run)
         if ctx.cancelled:
-            ctx.emit("job_status", {"job_id": ctx.job_id, "status": "cancelled", "message": "Job cancelled"})
             if report.run is not None:
                 ctx.output("summary", self.summary(report, stopped=True))
             return
@@ -299,9 +304,12 @@ def _has_columns(table: Any, image_column: str, label_column: str) -> None:
 
 
 def _model(timm: ModuleType, request: TimmRequest) -> tuple[int | None, str]:
-    """The model's own input size (``None`` when timm's list doesn't know the model), and what it starts from."""
+    """The model's own input size (``None`` when timm's list doesn't know the model), and what it starts from;
+    neither for a check without a model."""
     checkpoint = f"from {name_of(request.pretrained_model_url)}" if request.pretrained_model_url else ""
     name = request.model_name
+    if not name:
+        return None, ""
     if name.startswith(SOURCES):
         return None, checkpoint or "its own weights"
     if not timm.is_model(name):
@@ -338,7 +346,9 @@ def _rows(table: Any, request: TimmRequest) -> int:
         msg = "The table has no rows: choose another table"
         raise RequestProblems.one(msg, "train_table_url")
     if rows < request.batch:
-        msg = f"The training table has {rows} rows to train on, fewer than one batch: lower Batch to {rows} or less"
+        msg = (
+            f"The training table has {rows} rows to train on, fewer than one batch: lower Batch Size to {rows} or less"
+        )
         raise RequestProblems.one(msg, "batch")
     return rows
 
@@ -359,8 +369,7 @@ def _project(request: TimmRequest, host_project: str, train: Any) -> str:
 class _Report:
     """What the trainer tells the job, reported through ``ctx`` as it comes: the run, progress, metrics and lines.
 
-    The job list draws them: progress with its timing, a metric card per epoch metric, and the latest line. The
-    page's Job status card draws the ``job_status`` and ``epoch_progress`` events it emits as well.
+    The job list draws them: progress with its timing, a metric card per epoch metric, and the latest line.
     """
 
     def __init__(self, ctx: JobContext, plan: Plan) -> None:
@@ -368,7 +377,6 @@ class _Report:
         self.plan = plan
         self.run: Any = None
         self.epochs = 0  #: The epochs ended so far.
-        self._metrics: dict[str, Any] = {}
         self._started = self._epoch_started = time.monotonic()
         self._epoch_times: list[float] = []
         self.callbacks = {
@@ -380,8 +388,6 @@ class _Report:
 
     def started(self, run_name: str) -> None:
         """The job has started, and names the run it makes."""
-        message = f"{self.plan.doing} started"
-        self.ctx.emit("job_status", {"job_id": self.ctx.job_id, "status": "running", "message": message})
         self.status(f"Run name: {run_name}")
 
     def found(self, run: Any) -> None:
@@ -402,17 +408,13 @@ class _Report:
     def status(self, message: str) -> None:
         """A line of what the trainer is doing; collecting metrics is the progress's label at its end."""
         self.ctx.log(message)
-        collecting = "Collecting" in message or "Reducing" in message
-        if collecting:
+        if "Collecting" in message or "Reducing" in message:
             self.ctx.progress(percent=100.0, label="Collecting metrics")
-        status = "collecting" if collecting else "running"
-        self.ctx.emit("job_status", {"job_id": self.ctx.job_id, "status": status, "message": message})
 
     def epoch(self, epoch: int, total: int, metrics: dict[str, Any]) -> None:
         """A batch (its metrics carry a ``phase``) or an epoch's end, with the epoch's metrics."""
         from tlc_plugin_sdk.shared.generic_job import epoch_progress
 
-        self._metrics.update(metrics)
         phase = metrics.get("phase")
         if phase is None:
             now = time.monotonic()
@@ -423,8 +425,6 @@ class _Report:
                 if isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value):
                     self.ctx.metric(METRIC_LABELS.get(name, name), round(float(value), METRIC_DECIMALS))
         timing = self._timing(epoch, total)
-        payload = {"job_id": self.ctx.job_id, "epoch": epoch, "total_epochs": total, "metrics": dict(self._metrics)}
-        self.ctx.emit("epoch_progress", {**payload, "timing": timing})
         # The bar follows the training batches; validation counts its own batches from 0 to 1, so it holds the bar
         # at the epoch's end and names itself in the label.
         progress = {

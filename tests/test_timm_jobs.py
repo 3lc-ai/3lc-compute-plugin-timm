@@ -1,7 +1,8 @@
 # Copyright 2026 3LC Inc.
 # SPDX-License-Identifier: Apache-2.0
 """Train and collect as a worker runs them: what the trainer is handed, the job's events, the refusals and the
-preset's last use, for the body today's page sends and the bodies 0.2.6's and 0.2.0-0.2.4's pages sent."""
+preset's last use, for the body the page sends, and the bodies 0.2.6's and 0.2.0-0.2.4's pages sent, which are
+refused."""
 
 from __future__ import annotations
 
@@ -13,32 +14,18 @@ import pytest
 
 pytest.importorskip("tlc_plugin_sdk.request")
 
-from conftest import PAGE_PARAMS, PLUGIN_DIR, ROOT, RUN, TRAIN, VAL, Table, Trainer
+from conftest import PARAMS_0_2_6, PLUGIN_DIR, ROOT, RUN, TRAIN, TRAIN_ONLY, VAL, Table, Trainer, page_body
 from tlc_plugin_sdk.harness import PluginHarness
-from tlc_plugin_sdk.job_context import JobContext
+from tlc_plugin_sdk.job_context import JobContext, JobFailed
 from tlc_plugin_sdk.request import validate_request
 
-from tlc_plugin_timm.request import TimmRequest
+from tlc_plugin_timm.request import NO_MODEL, TimmRequest
 
 ALIASES = {"enabled": True, "overrides": [{"token": "<DATA>", "path": "/data/pets"}]}
-# Today's page: the form, with the preset's id and name while the form is unchanged from it.
-FORM: dict[str, Any] = {
-    "run_name": "first",
-    "project_name": "Pets",
-    "model_name": "resnet18",
-    "mode": "train",
-    "task_type": "classification",
-    "train_table_url": TRAIN,
-    "val_table_url": VAL,
-    "use_latest": False,
-    "image_column": "image",
-    "label_column": "label",
-    "params": {**PAGE_PARAMS, "epochs": "2"},
-    "id": "",
-    "name": "",
-}
-# 0.2.6's page saved the form as a config first, then sent it inline with the config's id. Its form had
-# the config's name, and its parameters kept the alias overrides the page's card set.
+# The page's body for these tests: both tables, two epochs and a run name.
+FORM: dict[str, Any] = page_body(val_table_url=VAL, epochs=2, run="first", title="first · resnet18")
+# 0.2.6's page saved the form as a preset first, then sent it inline with the preset's id. Its form had the preset's
+# name, and its parameters kept the alias overrides the page's card set.
 OLD_ID = "6f1d8c1e-0d0f-4d55-9a4e-3f2b8b0a7c11"
 OLD_FORM: dict[str, Any] = {
     "id": OLD_ID,
@@ -53,14 +40,14 @@ OLD_FORM: dict[str, Any] = {
     "use_latest": False,
     "image_column": "image",
     "label_column": "label",
-    "params": {**PAGE_PARAMS, "epochs": "1", "_alias_overrides": ALIASES},
+    "params": {**PARAMS_0_2_6, "epochs": "1", "_alias_overrides": ALIASES},
 }
-# What today's page's defaults are as the request's, besides FORM's tables, model, project and run name.
+# The request's fields the page's defaults give, besides FORM's tables, model, project, run name and preset.
 REQUESTED = {
     "epochs": 2,
     "batch": 32,
     "workers": 8,
-    "imgsz": 224,
+    "imgsz": None,
     "lr0": 0.001,
     "weight_decay": 0.0001,
     "optimizer": "adamw",
@@ -85,26 +72,6 @@ REQUESTED = {
     "copy_model_to_run": True,
     "pretrained_model_url": "",
 }
-TRAIN_ONLY = {
-    "epochs",
-    "lr0",
-    "weight_decay",
-    "optimizer",
-    "scheduler",
-    "warmup_epochs",
-    "auto_augment",
-    "erasing",
-    "mixup_alpha",
-    "cutmix_alpha",
-    "hflip",
-    "color_jitter",
-    "sampling_weights",
-    "exclude_zero_weight_training",
-    "collection_disable",
-    "collection_epoch_start",
-    "collection_epoch_interval",
-    "copy_model_to_run",
-}
 
 
 @pytest.fixture
@@ -114,29 +81,13 @@ def harness(trainer: Trainer, presets: Path) -> Any:
 
 
 def _form(**changes: Any) -> dict[str, Any]:
-    params = changes.pop("params", {})
-    return {**FORM, **changes, "params": {**FORM["params"], **params}}
+    return page_body(**{**FORM, **changes})
 
 
-def _stamped(body: dict[str, Any]) -> dict[str, Any]:
-    """A run body as Compute stamps it: the project root at the top, and in the inline parameters if any."""
-    stamped = {**body, "project_root_url": ROOT}
-    inline = body.get("project_config")
-    if isinstance(inline, dict):
-        stamped["project_config"] = {**inline, "params": {**inline.get("params", {}), "project_root_url": ROOT}}
-    return stamped
-
-
-def _sent(form: dict[str, Any]) -> dict[str, Any]:
-    """The run body today's page starts with ``form``."""
-    return {"config_id": form["id"], "project_name": form["project_name"], "project_config": form}
-
-
-def _dispatched(form: dict[str, Any]) -> dict[str, Any]:
-    """The run body today's page starts, as Compute dispatches it: stamped, and with the run's alias overrides
-    at the top (the worker applies them around the job) and mirrored into the inline parameters."""
-    body = _sent({**form, "params": {**form["params"], "_alias_overrides": ALIASES}})
-    return {**_stamped(body), "_alias_overrides": ALIASES}
+def _dispatched(body: dict[str, Any]) -> dict[str, Any]:
+    """The run body the page starts, as Compute dispatches it: the project root stamped, and the run's alias
+    overrides, which the worker applies around the job."""
+    return {**body, "project_root_url": ROOT, "_alias_overrides": ALIASES}
 
 
 def _of(events: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
@@ -151,16 +102,8 @@ def _progress(events: list[dict[str, Any]]) -> list[tuple[float, str]]:
     return [(event["percent"], event["label"]) for event in _of(events, "progress")]
 
 
-def _custom(events: list[dict[str, Any]], name: str) -> list[dict[str, Any]]:
-    return [event["payload"] for event in _of(events, "custom") if event["name"] == name]
-
-
 def _logs(events: list[dict[str, Any]]) -> list[str]:
     return [event["message"] for event in _of(events, "log")]
-
-
-def _status(message: str, status: str = "running") -> dict[str, Any]:
-    return {"job_id": "job-1", "status": status, "message": message}
 
 
 def _requested(call: dict[str, Any]) -> dict[str, Any]:
@@ -168,17 +111,16 @@ def _requested(call: dict[str, Any]) -> dict[str, Any]:
     return call["plan"].request.model_dump(exclude={"train_table_url", "val_table_url", "use_latest", "mode"})
 
 
-def test_todays_page_body_trains_on_its_tables(harness: PluginHarness, trainer: Trainer) -> None:
+def test_the_page_s_body_trains_on_its_tables(harness: PluginHarness, trainer: Trainer) -> None:
     events = harness.run_job(_dispatched(FORM))
 
     assert events[-1] == {"event": "done", "status": "completed", "job_id": "job-1"}
     (call,) = trainer.calls
     plan = call["plan"]
     assert (call["mode"], plan.train.url, plan.val.url) == ("train", TRAIN, VAL)
-    # The page's parameters as the request's fields, by their names; the root Compute stamped into them, the alias
-    # overrides mirrored there and what the page detected are left out. The worker's alias overrides are in force
+    # The page's fields are the request's; the host's keys are left out. The worker's alias overrides are in force
     # while the trainer runs.
-    expected = {**REQUESTED, "model_name": "resnet18", "project": "Pets", "run": "first", "config_id": ""}
+    expected = {**REQUESTED, "model_name": "resnet18", "project": "", "run": "first", "config_id": ""}
     assert _requested(call) == expected
     assert (plan.image_column, plan.label_column, plan.classes, plan.project) == (
         "image",
@@ -233,28 +175,8 @@ def test_todays_page_body_trains_on_its_tables(harness: PluginHarness, trainer: 
         ("Learning rate", 0.001),
     ]
     assert len(cards) == 10
-    # The page's Job status card draws from these: each batch, each epoch's metrics, kept from one to the next.
-    batch = {"phase": "train", "total_batches": 2}
-    val = {"phase": "val", "batch": 1, "total_batches": 1, "batch_frac": 1.0}
-    reported = {"train_loss": 0.5, "val_loss": 0.6, "train_acc": 85.0, "lr": 0.001}
-    shown = [(p["epoch"], p["total_epochs"], p["metrics"]) for p in _custom(events, "epoch_progress")]
-    assert shown == [
-        (1, 2, {**batch, "batch": 1, "batch_frac": 0.5}),
-        (1, 2, {**batch, "batch": 2, "batch_frac": 1.0}),
-        (1, 2, val),
-        (1, 2, {**val, **reported, "val_acc": 81.0}),
-        (2, 2, {**reported, "val_acc": 81.0, **batch, "batch": 1, "batch_frac": 0.5}),
-        (2, 2, {**reported, "val_acc": 81.0, **batch, "batch": 2, "batch_frac": 1.0}),
-        (2, 2, {**reported, "val_acc": 81.0, **val}),
-        (2, 2, {**val, **reported, "val_acc": 82.0}),
-    ]
-    assert all(set(p["timing"]) >= {"elapsed_s"} for p in _custom(events, "epoch_progress"))
-    assert _custom(events, "job_status") == [
-        _status("Training started"),
-        _status("Run name: first"),
-        _status("Starting training..."),
-        _status("Collecting per-sample metrics (epoch 2)...", "collecting"),
-    ]
+    # The job list draws the job from these alone: the job sends nothing of its own.
+    assert _of(events, "custom") == []
     assert _logs(events) == [
         "Applied 1 alias override(s)",
         "Run name: first",
@@ -263,31 +185,34 @@ def test_todays_page_body_trains_on_its_tables(harness: PluginHarness, trainer: 
     ]
 
 
-def test_todays_page_body_collects_on_its_tables(harness: PluginHarness, trainer: Trainer) -> None:
-    events = harness.run_job(_dispatched(_form(mode="collect")))
+def test_the_page_s_body_collects_on_its_tables(harness: PluginHarness, trainer: Trainer) -> None:
+    events = harness.run_job(_dispatched(_form(mode="collect", title="first · resnet18 · Collect")))
 
     assert events[-1] == {"event": "done", "status": "completed", "job_id": "job-1"}
     (call,) = trainer.calls
     assert (call["mode"], call["plan"].train.url, call["plan"].val.url) == ("collect", TRAIN, VAL)
-    # The page hides the training fields in Collect mode and still sends them; the request leaves them out.
-    defaults = TimmRequest.model_construct()
-    assert {name: getattr(call["plan"].request, name) for name in TRAIN_ONLY} == {
-        name: getattr(defaults, name) for name in TRAIN_ONLY
-    }
     assert [event["run_url"] for event in _of(events, "result")] == [RUN]
     assert _outputs(events, "title") == ["first · resnet18 · Collect", "run-1 · resnet18 · Collect"]
     assert _progress(events) == [(100.0, "Collecting metrics"), (100.0, "Done")]
-    assert _custom(events, "epoch_progress") == []
-    assert _custom(events, "job_status") == [
-        _status("Collection started"),
-        _status("Run name: first"),
-        _status("Collecting per-sample metrics...", "collecting"),
-        _status(f"Collection completed: {RUN}"),
+    assert _of(events, "custom") == []
+    assert _logs(events) == [
+        "Applied 1 alias override(s)",
+        "Run name: first",
+        "Collecting per-sample metrics...",
+        f"Collection completed: {RUN}",
     ]
     (summary,) = _outputs(events, "summary")
     assert summary["message"] == "Collected 3LC metrics with resnet18 on pets/train and pets/val."
     # The run records what Collect used.
     assert not TRAIN_ONLY & set(trainer.runs[0].parameters["3LC/form"])
+
+    # The page leaves the training fields out in Collect mode; sent anyway, the request drops them.
+    assert harness.run_job(_dispatched({**FORM, "mode": "collect", "epochs": 7}))[-1]["event"] == "done"
+    defaults = TimmRequest.model_construct()
+    for call in trainer.calls:
+        assert {name: getattr(call["plan"].request, name) for name in TRAIN_ONLY} == {
+            name: getattr(defaults, name) for name in TRAIN_ONLY
+        }
 
 
 def test_without_a_validation_table_the_plan_has_none(harness: PluginHarness, trainer: Trainer) -> None:
@@ -300,9 +225,8 @@ def test_without_a_run_name_or_project_the_job_names_the_run_and_takes_the_table
     harness: PluginHarness, trainer: Trainer
 ) -> None:
     trainer.project = "Breeds"
-    # The Hub fills the empty top-level project with the tables' project.
-    body = _dispatched(_form(run_name="", project_name=""))
-    events = harness.run_job({**body, "project_name": "Breeds"})
+    # The page copies the tables' project into the host's, as the check names it.
+    events = harness.run_job(_dispatched(_form(run="", project="", project_name="Breeds")))
 
     (call,) = trainer.calls
     assert call["plan"].project == "Breeds"
@@ -312,13 +236,13 @@ def test_without_a_run_name_or_project_the_job_names_the_run_and_takes_the_table
 
 def test_a_typed_project_is_the_runs_whatever_the_tables(harness: PluginHarness, trainer: Trainer) -> None:
     trainer.project = "Breeds"
-    harness.run_job(_dispatched(_form(project_name="Pets")))
+    harness.run_job(_dispatched(_form(project="Pets")))
     assert trainer.calls[0]["plan"].project == "Pets"
 
 
 def test_a_project_other_than_the_hosts_is_refused(harness: PluginHarness, trainer: Trainer) -> None:
     # The host names the project it authorized the job for; the form may not move the run elsewhere.
-    events = harness.run_job({**_dispatched(_form(project_name="Breeds")), "project_name": "Pets"})
+    events = harness.run_job(_dispatched(_form(project="Breeds", project_name="Pets")))
     assert events[-1]["message"] == (
         "project: This job may write only to the project Pets: leave project empty, or give Pets"
     )
@@ -357,37 +281,38 @@ def test_a_latest_revision_that_cannot_be_found_is_refused_on_its_table(
     assert trainer.calls == []
 
 
-def test_a_0_2_6_body_trains_as_its_saved_config_says_and_stamps_its_last_run(
-    harness: PluginHarness, trainer: Trainer
-) -> None:
-    # 0.2.6's page saved the config first, then started it.
+def test_a_0_2_6_body_is_refused_and_its_preset_stays_as_it_was(harness: PluginHarness, trainer: Trainer) -> None:
+    # 0.2.6's page saved the preset first, then started it with the form nested: a job it queued fails, to be
+    # started again from the page.
     saved = harness.post("/configs", json_body=OLD_FORM).json()
     assert saved["id"] == OLD_ID
-    events = harness.run_job(_stamped({"config_id": OLD_ID, "project_name": "Pets", "project_config": OLD_FORM}))
+    body = {"config_id": OLD_ID, "project_name": "Pets", "project_config": OLD_FORM, "project_root_url": ROOT}
+    events = harness.run_job(body)
 
-    assert events[-1] == {"event": "done", "status": "completed", "job_id": "job-1"}
-    (call,) = trainer.calls
-    assert call["plan"].val is None
-    # A run without a name gets a new one; the alias overrides the config kept are left out.
-    assert call["run_name"]
-    expected = {**REQUESTED, "epochs": 1, "model_name": "resnet50", "project": "Pets", "run": "", "config_id": OLD_ID}
-    assert _requested(call) == expected
-    # The job is named after the preset.
-    assert _outputs(events, "title")[0] == f"{OLD_FORM['name']} · pets/train · resnet50"
-    assert _progress(events)[-2:] == [(100.0, "Collecting metrics"), (100.0, "Done")]
+    assert events[-1] == {
+        "event": "error",
+        "message": "train_table_url: Field required\nproject_config: Extra inputs are not permitted",
+        "job_id": "job-1",
+    }
+    assert trainer.calls == []
     (listed,) = harness.get("/configs").json()
-    assert (listed["id"], listed["name"]) == (OLD_ID, OLD_FORM["name"])
-    assert listed["last_run"]
+    assert (listed["id"], listed["name"], listed["model_name"], listed["epochs"]) == (
+        OLD_ID,
+        OLD_FORM["name"],
+        "resnet50",
+        "1",
+    )
+    assert listed["last_run"] is None
 
 
 def test_a_0_2_4_body_naming_only_its_preset_is_refused(harness: PluginHarness, trainer: Trainer) -> None:
     # 0.2.0-0.2.4's pages saved the config, then sent only its id; the job reads no preset to run it.
     harness.post("/configs", json_body=OLD_FORM)
-    events = harness.run_job(_stamped({"config_id": OLD_ID, "project_name": "Pets"}))
+    events = harness.run_job({"config_id": OLD_ID, "project_name": "Pets", "project_root_url": ROOT})
 
     assert events[-1] == {
         "event": "error",
-        "message": "train_table_url: Field required\nmodel_name: Field required",
+        "message": "train_table_url: Field required",
         "job_id": "job-1",
     }
     assert trainer.calls == []
@@ -395,8 +320,8 @@ def test_a_0_2_4_body_naming_only_its_preset_is_refused(harness: PluginHarness, 
 
 
 def test_a_body_without_a_form_is_refused(harness: PluginHarness, trainer: Trainer) -> None:
-    for body in ({"config_id": "gone"}, {"project_name": "Pets"}, {"config_id": "", "project_config": {}}):
-        assert harness.run_job(body)[-1]["message"] == "train_table_url: Field required\nmodel_name: Field required"
+    for body in ({"config_id": "gone"}, {"project_name": "Pets"}, {"config_id": "", "title": "x"}):
+        assert harness.run_job(body)[-1]["message"] == "train_table_url: Field required"
     assert trainer.calls == []
 
 
@@ -404,7 +329,7 @@ def test_the_check_answers_the_pages_body_as_compute_asks_it_before_a_run(
     harness: PluginHarness, trainer: Trainer
 ) -> None:
     # Compute asks the worker's check with the body the page posted, before it stamps it.
-    answer = harness.post("/check", json_body=_sent(FORM)).json()
+    answer = harness.post("/check", json_body=FORM).json()
     assert answer["ok"] is True
     assert answer["title"] == "first · resnet18"
     assert answer["facts"] == {
@@ -419,16 +344,52 @@ def test_the_check_answers_the_pages_body_as_compute_asks_it_before_a_run(
     }
     assert answer["page"] == {"class_names": ["cat", "dog", "bird"], "table_project": "Pets"}
 
+    # The model as it trains: at Image Size when it is given, else at its own size.
+    answer = harness.post("/check", json_body=_form(imgsz=64)).json()
+    assert answer["facts"]["model"] == "resnet18, 64px, timm's pretrained weights"
+
     # Refusals, the model's and the plan's: Compute's /run answers 400 with these, one "field: message" per line,
     # as its detail.
-    answer = harness.post("/check", json_body=_sent(_form(params={"batch_size": "600"}))).json()
+    answer = harness.post("/check", json_body=_form(batch=600)).json()
     assert answer["ok"] is False
     assert answer["problems"] == [{"field": "batch", "message": "Input should be less than or equal to 512"}]
     trainer.tables[TRAIN] = Table(TRAIN, columns=["image"], classes=[])
-    answer = harness.post("/check", json_body=_sent(FORM)).json()
+    answer = harness.post("/check", json_body=FORM).json()
     assert answer["problems"] == [
         {"field": "mode", "message": "Training needs a label column: choose Collect, or a table with labels"}
     ]
+
+
+def test_without_a_model_the_check_finds_the_tables_and_a_start_is_refused(
+    harness: PluginHarness, trainer: Trainer
+) -> None:
+    # The page asks the check once a table is chosen, as it opens from a table's action, before a model is picked.
+    answer = harness.post("/check", json_body=_form(model_name="", title="")).json()
+    assert answer == {
+        "ok": False,
+        "problems": [{"field": "model_name", "message": NO_MODEL}],
+        "facts": {
+            "task": "Classification, 3 classes",
+            "image column": "image",
+            "label column": "label",
+            "train rows": 48,
+            "validation rows": 48,
+            "project": "Pets",
+            "run": "first",
+        },
+        "page": {"class_names": ["cat", "dog", "bird"], "table_project": "Pets"},
+    }
+    # What else the check refuses is said beside it.
+    trainer.tables[TRAIN] = Table(TRAIN, columns=["image"], classes=[])
+    answer = harness.post("/check", json_body=_form(model_name="")).json()
+    assert answer["problems"] == [
+        {"field": "mode", "message": "Training needs a label column: choose Collect, or a table with labels"},
+        {"field": "model_name", "message": NO_MODEL},
+    ]
+
+    events = harness.run_job(_dispatched(_form(model_name="", mode="collect")))
+    assert events[-1] == {"event": "error", "message": f"model_name: {NO_MODEL}", "job_id": "job-1"}
+    assert trainer.calls == []
 
 
 def test_a_failure_in_training_fails_the_job_in_words_and_keeps_its_run_linked(
@@ -439,7 +400,7 @@ def test_a_failure_in_training_fails_the_job_in_words_and_keeps_its_run_linked(
 
     assert events[-1] == {
         "event": "error",
-        "message": "Training ran out of memory: lower Batch or Image Size",
+        "message": "Training ran out of memory: lower Batch Size or Image Size",
         "job_id": "job-1",
     }
     # The run was made before the failure: the job's card opens it.
@@ -450,6 +411,11 @@ def test_a_failure_in_training_fails_the_job_in_words_and_keeps_its_run_linked(
     assert harness.run_job(_dispatched(FORM))[-1]["message"] == (
         "Training failed: try again, and see the Compute Service's log if it fails again"
     )
+
+    # A failure the trainer words itself is said as it words it.
+    unreadable = "The checkpoint s3://models/gone.pt can't be read: check Pretrained Model URL"
+    trainer.failure = JobFailed(unreadable)
+    assert harness.run_job(_dispatched(FORM))[-1]["message"] == unreadable
 
 
 def test_a_stopped_training_reports_its_run_and_says_it_was_cancelled(
@@ -467,10 +433,8 @@ def test_a_stopped_training_reports_its_run_and_says_it_was_cancelled(
 
     assert [event["run_url"] for event in _of(events, "result")] == [RUN]
     assert _progress(events) == [(25.0, "Epoch 1/2")]
-    assert _custom(events, "job_status")[-2:] == [
-        _status("Training stopped at epoch 1/2"),
-        {"job_id": "job-1", "status": "cancelled", "message": "Job cancelled"},
-    ]
+    assert _logs(events)[-1] == "Training stopped at epoch 1/2"
+    assert _of(events, "custom") == []
     assert _outputs(events, "summary")[-1]["message"] == "Training stopped before its first epoch ended."
     assert trainer.runs[0].statuses == ["cancelled"]
     assert "3LC/form" not in trainer.runs[0].parameters

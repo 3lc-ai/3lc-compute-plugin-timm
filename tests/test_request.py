@@ -1,7 +1,7 @@
 # Copyright 2026 3LC Inc.
 # SPDX-License-Identifier: Apache-2.0
-"""The request a timm job runs with: its defaults and rules, the bodies Compute dispatches from today's page, its
-title, and the tool made from it."""
+"""The request a timm job runs with: its defaults and rules, the bodies Compute dispatches from the page, the
+presets' values, its title, and the tool made from it."""
 
 from __future__ import annotations
 
@@ -13,15 +13,15 @@ import pytest
 
 pytest.importorskip("tlc_plugin_sdk.request")
 
-from conftest import PAGE_PARAMS, PLUGIN_DIR, ROOT, TRAIN, VAL
+from conftest import PARAMS_0_2_6, PLUGIN_DIR, ROOT, TRAIN, TRAIN_ONLY, VAL, page_body
 from tlc_plugin_sdk.mcp import request_tool, stale_tools
 from tlc_plugin_sdk.request import RequestProblems, validate_request
 
-from tlc_plugin_timm.request import RENAMED, TimmRequest, form_values
+from tlc_plugin_timm.request import NO_MODEL, RENAMED, TimmRequest, form_values
 
 CHECKPOINT = "/models/pets/best.pt"
 ALIASES = {"enabled": True, "overrides": [{"token": "<DATA>", "path": "/data/pets"}]}
-# The range of each number field on 0.2.6's page (and today's, which has the same fields), by the page's names.
+# The range of each number field on 0.2.6's page, by that page's names.
 RELEASED_RANGES = {
     "epochs": (1, 1000),
     "batch_size": (1, 512),
@@ -36,33 +36,13 @@ RELEASED_RANGES = {
     "collection_epoch_start": (1, 1000),
     "collection_interval": (1, 100),
 }
-# The options of each select on those pages.
+# The options of each select on that page.
 RELEASED_OPTIONS = {
     "optimizer": ["adamw", "adam", "sgd", "lamb"],
     "scheduler": ["cosine", "step", "plateau"],
     "auto_augment": ["", "rand-m9-mstd0.5", "rand-m15-mstd0.5", "trivialaugment"],
     "image_embeddings_dim": ["0", "2", "3"],
     "image_embeddings_reducer": ["umap", "pacmap"],
-}
-TRAIN_ONLY = {
-    "epochs",
-    "lr0",
-    "weight_decay",
-    "optimizer",
-    "scheduler",
-    "warmup_epochs",
-    "auto_augment",
-    "erasing",
-    "mixup_alpha",
-    "cutmix_alpha",
-    "hflip",
-    "color_jitter",
-    "sampling_weights",
-    "exclude_zero_weight_training",
-    "collection_disable",
-    "collection_epoch_start",
-    "collection_epoch_interval",
-    "copy_model_to_run",
 }
 
 
@@ -76,36 +56,9 @@ def _refusal(**values: Any) -> str:
     return str(refused.value)
 
 
-def _page_body(mode: str) -> dict[str, Any]:
-    """The body today's page posts to /run, as its page test pins it: a validation table, a checkpoint, the
-    model's image size from its info, and the defaults of the other fields."""
-    form = {
-        "run_name": "first",
-        "project_name": "Pets",
-        "model_name": "resnet18.a1_in1k",
-        "mode": mode,
-        "task_type": "classification",
-        "train_table_url": TRAIN,
-        "val_table_url": VAL,
-        "use_latest": False,
-        "image_column": "image",
-        "label_column": "label",
-        "params": {**PAGE_PARAMS, "image_size": "256", "pretrained_model_url": CHECKPOINT},
-    }
-    return {"config_id": "", "project_name": "Pets", "project_config": {**form, "id": "", "name": ""}}
-
-
 def _dispatched(body: dict[str, Any]) -> dict[str, Any]:
-    """A page's body as Compute dispatches it to the worker: the project root stamped at the top and inside the
-    form's parameters, and the run's alias overrides at the top and mirrored into the parameters."""
-    form = body["project_config"]
-    params = {**form["params"], "project_root_url": ROOT, "_alias_overrides": ALIASES}
-    return {
-        **body,
-        "project_root_url": ROOT,
-        "_alias_overrides": ALIASES,
-        "project_config": {**form, "params": params},
-    }
+    """A page's body as Compute dispatches it to the worker: the project root and the run's alias overrides added."""
+    return {**body, "project_root_url": ROOT, "_alias_overrides": ALIASES}
 
 
 def test_a_train_table_and_a_model_are_all_a_request_needs() -> None:
@@ -113,16 +66,19 @@ def test_a_train_table_and_a_model_are_all_a_request_needs() -> None:
     assert (request.mode, request.epochs, request.batch, request.workers, request.imgsz) == ("train", 20, 32, 8, None)
     assert (request.lr0, request.auto_augment, request.collection_epoch_start) == (0.001, "rand-m9-mstd0.5", None)
     assert _refusal(train_table_url="") == "train_table_url: String should have at least 1 character"
-    assert _refusal(model_name=" ") == "model_name: String should have at least 1 character"
-    with pytest.raises(RequestProblems) as refused:
-        validate_request(TimmRequest, {"train_table_url": TRAIN})
-    assert str(refused.value) == "model_name: Field required"
+    # The model is a start's: the check finds the tables without one, a start refuses none, and the tool asks for it.
+    assert validate_request(TimmRequest, {"train_table_url": TRAIN}).model_name == ""
+    for empty in ({}, {"model_name": " "}):
+        with pytest.raises(RequestProblems) as refused:
+            validate_request(TimmRequest, {"train_table_url": TRAIN, **empty}, to_start=True)
+        assert str(refused.value) == f"model_name: {NO_MODEL}"
+    assert request_tool(TimmRequest).inputSchema["required"] == ["train_table_url", "model_name"]
 
 
-def test_the_defaults_are_those_the_released_page_starts_with() -> None:
-    # The page's defaults, with its numbers as text, are the request's, but for the image size: the page wrote
+def test_the_defaults_are_those_0_2_6_s_page_started_with() -> None:
+    # That page's defaults, with its numbers as text, are the request's, but for the image size: the page wrote
     # 224 in, and the request leaves it to the model.
-    stored = {"train_table_url": TRAIN, "model_name": "resnet18", "params": PAGE_PARAMS}
+    stored = {"train_table_url": TRAIN, "model_name": "resnet18", "params": PARAMS_0_2_6}
     page = validate_request(TimmRequest, form_values(stored))
     assert page.model_dump() == _request(imgsz=224).model_dump()
 
@@ -180,22 +136,27 @@ def test_the_tool_says_which_fields_only_training_uses() -> None:
 
 
 @pytest.mark.parametrize("mode", ["train", "collect"])
-def test_the_body_compute_dispatches_from_today_s_page_is_the_request(mode: str) -> None:
-    body = _dispatched(_page_body(mode))
-    request = validate_request(TimmRequest, body)
+def test_the_body_compute_dispatches_from_the_page_is_the_request(mode: str) -> None:
+    body = page_body(mode=mode, val_table_url=VAL, model_name="resnet18.a1_in1k", pretrained_model_url=CHECKPOINT)
+    request = validate_request(TimmRequest, _dispatched({**body, "imgsz": 256, "run": "first"}))
 
     assert (request.mode, request.train_table_url, request.val_table_url) == (mode, TRAIN, VAL)
     assert (request.model_name, request.pretrained_model_url) == ("resnet18.a1_in1k", CHECKPOINT)
-    assert (request.project, request.run, request.config_id) == ("Pets", "first", "")
+    assert (request.project, request.run, request.config_id) == ("", "first", "")
     assert (request.batch, request.workers, request.imgsz, request.image_embeddings_dim) == (32, 8, 256, 2)
     if mode == "train":
         assert (request.epochs, request.lr0, request.erasing, request.collection_epoch_interval) == (20, 0.001, 0, 1)
         # An empty Collection Start Epoch is left out: only the pass after training collects.
         assert request.collection_epoch_start is None
     else:
-        # The page hides the training fields in Collect mode and still sends them: none reaches the request.
-        assert not TRAIN_ONLY & set(form_values(body))
         assert request.model_dump(include=TRAIN_ONLY) == _request().model_dump(include=TRAIN_ONLY)
+
+
+def test_the_nested_body_of_0_2_6_s_page_is_refused() -> None:
+    form = {"model_name": "resnet18", "train_table_url": TRAIN, "params": {**PARAMS_0_2_6, "project_root_url": ROOT}}
+    with pytest.raises(RequestProblems) as refused:
+        validate_request(TimmRequest, _dispatched({"config_id": "", "project_name": "Pets", "project_config": form}))
+    assert str(refused.value) == "train_table_url: Field required\nproject_config: Extra inputs are not permitted"
 
 
 def test_the_page_s_earlier_names_are_the_request_s() -> None:
@@ -237,7 +198,7 @@ def test_a_preset_saved_by_the_released_page_is_a_request_s_values() -> None:
         train_table_url=TRAIN,
         image_column="image",
         label_column="label",
-        params={**PAGE_PARAMS, "image_size": "", "batch_size": "1024"},
+        params={**PARAMS_0_2_6, "image_size": "", "batch_size": "1024"},
         created="2026-06-01T10:00:00",
     )
     values = form_values(asdict(saved))
@@ -247,6 +208,19 @@ def test_a_preset_saved_by_the_released_page_is_a_request_s_values() -> None:
     with pytest.raises(RequestProblems) as refused:
         validate_request(TimmRequest, values)
     assert str(refused.value) == "batch: Input should be less than or equal to 512"
+
+
+def test_a_preset_this_page_saved_is_its_request_s_values_not_its_earlier_fields() -> None:
+    from dataclasses import asdict
+
+    from tlc_plugin_timm.config_store import TimmConfig
+
+    form = {"model_name": "resnet50", "train_table_url": TRAIN, "batch": 16, "imgsz": 160, "mode": "collect"}
+    saved = TimmConfig(id="pets", name="Pets", model_name="resnet18", params=PARAMS_0_2_6, request=form)
+    # The request's values are the preset's; Collect leaves out what only training uses.
+    assert form_values(asdict(saved)) == form
+    assert form_values({"request": {**form, "mode": "train", "epochs": 3}})["epochs"] == 3
+    assert "epochs" not in form_values({"request": {**form, "epochs": 3}})
 
 
 def test_image_embeddings_take_the_page_s_text() -> None:

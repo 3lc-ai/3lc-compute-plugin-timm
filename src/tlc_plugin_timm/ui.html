@@ -2,1374 +2,740 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- timm — self-contained plugin UI fragment -->
 <style>
-/* ── timm-specific styles ── */
-.tm-metrics { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
-.tm-log-area { height: 140px; max-height: none; }
-.tm-log-area div { padding: 1px 0; }
-.tm-queue-status { font-size: 9px; font-weight: 600; letter-spacing: 0.3px; padding: 1px 7px; border-radius: 3px; }
-.tm-job-info { font-size: 9px; color: var(--text-muted); }
+/* timm-specific styles. Ids and classes start with the plugin id: the fragment shares the Hub page. */
 
-/* Model search */
-.tm-model-search { position: relative; }
-.tm-model-dropdown {
+/* Hugging Face's mark, where timm lives, before the heading's name, in the heading's colour. */
+.timm-title { display: flex; align-items: center; gap: 10px; }
+.timm-mark { width: 26px; height: 26px; flex: none; }
+
+/* The model picker: timm's models under the Model field, searched as it is typed in. */
+.timm-model-search { position: relative; }
+.timm-model-dropdown {
   position: absolute; top: 100%; left: 0; right: 0; z-index: 100;
   background: var(--bg-card); border: 1px solid var(--border-light);
   border-radius: 6px; max-height: 300px; overflow-y: auto;
-  box-shadow: 0 4px 12px rgba(0,0,0,0.12); display: none;
+  box-shadow: var(--shadow-md); display: none;
 }
-.tm-model-dropdown.open { display: block; }
-.tm-model-status {
+.timm-model-dropdown.timm-open { display: block; }
+.timm-model-status {
   display: flex; align-items: center; gap: 8px;
   padding: 12px; color: var(--text-muted); font-size: 11px;
 }
-.tm-model-spinner {
+.timm-model-spinner {
   width: 12px; height: 12px; flex-shrink: 0;
   border: 2px solid var(--border-light); border-top-color: var(--accent);
-  border-radius: 50%; animation: tm-model-spin .8s linear infinite;
+  border-radius: 50%; animation: timm-model-spin .8s linear infinite;
 }
-@keyframes tm-model-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .tm-model-spinner { animation: none; } }
-.tm-model-item {
+@keyframes timm-model-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .timm-model-spinner { animation: none; } }
+.timm-model-item {
   padding: 6px 12px; cursor: pointer; font-size: 11px;
   display: flex; align-items: center; gap: 8px;
   transition: background .12s;
 }
-.tm-model-item:hover:not(.tm-model-selected) { background: var(--row-hover-bg); }
-.tm-model-item .tm-model-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tm-model-item .tm-model-meta { color: var(--text-muted); font-size: 10px; white-space: nowrap; }
-.tm-model-family-label {
+.timm-model-item:hover:not(.timm-model-selected) { background: var(--row-hover-bg); }
+.timm-model-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.timm-model-meta { color: var(--text-muted); font-size: 10px; white-space: nowrap; }
+.timm-model-family {
   font-size: 9px; font-weight: 700; text-transform: uppercase;
   letter-spacing: .06em; color: var(--text-muted);
   padding: 8px 12px 3px; border-top: 1px solid var(--border-light);
 }
-.tm-model-family-label:first-child { border-top: none; }
-.tm-model-popular .tm-model-name { font-weight: 600; }
-.tm-model-selected { background: var(--row-selected-bg, var(--accent-light)); }
-/* Task badge styling */
-.tm-task-badge-classification { background: var(--badge-blue-bg); color: var(--badge-blue-text); padding: 1px 8px; border-radius: 3px; font-size: 10px; font-weight: 600; }
-.tm-task-badge-feature_extraction { background: var(--badge-purple-bg); color: var(--badge-purple-text); padding: 1px 8px; border-radius: 3px; font-size: 10px; font-weight: 600; }
-.tm-task-badge-unknown { background: var(--badge-gray-bg); color: var(--badge-gray-text); padding: 1px 8px; border-radius: 3px; font-size: 10px; font-weight: 600; }
-.tm-class-list { font-size: 10px; color: var(--text-muted); margin-top: 2px; }
-/* Completed job links */
-.tm-run-link { font-size: 10px; text-decoration: none; color: var(--accent); }
-.tm-run-link:hover { text-decoration: underline; }
-/* Compact running-state banner (seeded from the host job list on mount) */
-.tm-live-banner {
-  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-  margin-bottom: 14px; padding: 10px 14px; font-size: 12px;
-  background: var(--accent-light); border: 1px solid var(--border);
-  border-left: 3px solid var(--accent); border-radius: var(--radius-lg, 8px);
-}
-.tm-live-banner .tm-live-title { font-weight: 600; }
-.tm-live-banner .tm-live-detail { color: var(--text-muted); }
-.tm-live-banner .tm-live-error { color: var(--danger-color); }
-.tm-live-banner .tm-live-actions { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+.timm-model-family:first-child { border-top: none; }
+.timm-model-popular .timm-model-name { font-weight: 600; }
+.timm-model-selected { background: var(--row-selected-bg, var(--accent-light)); }
+
+/* A checkbox and its label on one line. */
+.timm-check { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; font-size: 12px; }
+.timm-check label { cursor: pointer; }
+.timm-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 0 16px; }
+
+/* What the check found, drawn under the tables. */
+.timm-task-line { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.timm-why { margin-top: 6px; line-height: 1.5; }
 </style>
 
-<div class="plugin-page plugin-workbench" id="tm-page">
-<!-- Workflow heading -->
+<div class="plugin-page plugin-workbench" id="timm-page">
 <header class="plugin-page-heading">
-  <h1>timm</h1>
+  <h1 class="timm-title"><svg class="timm-mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Hugging Face"><path d="M1.4446 11.5059c0 1.1021.1673 2.1585.4847 3.1563-.0378-.0028-.0691-.0058-.1058-.0058-.4209 0-.8015.16-1.0704.4512-.3454.3737-.4984.8335-.4316 1.293a1.576 1.576 0 0 0 .2148.5978c-.2319.1864-.4018.4456-.4844.7578-.0646.2448-.131.7543.2149 1.2794a1.4552 1.4552 0 0 0-.0625.1055c-.208.3923-.2207.8372-.0371 1.25.2783.6258.9696 1.1175 2.3126 1.6467.8356.3292 1.5988.5411 1.6056.543 1.1046.2847 2.104.4277 2.969.4277 1.4173 0 2.4754-.3849 3.1525-1.1446 1.538.2651 2.791.1403 3.592.006.6773.7555 1.7332 1.1387 3.1467 1.1387.8649 0 1.8643-.143 2.969-.4278.0068-.0019.77-.2138 1.6056-.543 1.343-.5292 2.0343-1.0208 2.3126-1.6466.1836-.4129.171-.8577-.037-1.25a1.4685 1.4685 0 0 0-.0626-.1056c.346-.525.2795-1.0346.2149-1.2793-.0826-.3122-.2525-.5714-.4844-.7579.11-.1816.1831-.3788.2148-.5977.0669-.4595-.0862-.9193-.4316-1.293-.2688-.2913-.6495-.4513-1.0704-.4513-.0209 0-.0376.0008-.0588.0018.3162-.9966.4846-2.0518.4846-3.1523 0-5.807-4.7362-10.5144-10.5789-10.5144-5.8426 0-10.5788 4.7073-10.5788 10.5144Zm10.5788-9.4831c5.2727 0 9.5476 4.246 9.5476 9.483a9.4201 9.4201 0 0 1-.2696 2.2365c-.0039-.0047-.0079-.011-.0117-.0156-.274-.3255-.6679-.5059-1.1075-.5059-.352 0-.714.1155-1.0763.3438-.2403.1517-.5058.422-.7793.7598-.2534-.3492-.608-.5832-1.0137-.6465a1.5174 1.5174 0 0 0-.2344-.0176c-.9263 0-1.4828.7993-1.6935 1.5177-.1046.2426-.6065 1.3482-1.3614 2.0978-1.1681 1.1601-1.4458 2.3534-.8396 3.6382-.843.1029-1.5836.0927-2.365-.006.5906-1.212.3626-2.4388-.8426-3.6322-.755-.7496-1.2568-1.8552-1.3614-2.0978-.2107-.7184-.7673-1.5177-1.6935-1.5177-.078 0-.1568.0054-.2344.0176-.4057.0633-.7604.2973-1.0137.6465-.2735-.3379-.539-.6081-.7794-.7598-.3622-.2283-.7243-.3438-1.0762-.3438-.4266 0-.8094.171-1.0821.4786a9.4208 9.4208 0 0 1-.2598-2.1936c0-5.237 4.2749-9.483 9.5475-9.483zM8.6443 7.0036c-.4838.0043-.9503.2667-1.1934.7227-.3536.6633-.1006 1.4873.5645 1.84.351.1862.4883-.5261.836-.6485.3107-.1095.841.399 1.0078.086.3536-.6634.1025-1.4874-.5625-1.84a1.3659 1.3659 0 0 0-.6524-.1602Zm6.8403 0c-.2199-.002-.4426.05-.6504.1602-.665.3526-.9181 1.1766-.5645 1.84.1669.313.6971-.1955 1.0079-.086.3476.1224.4867.8347.838.6485.6649-.3527.916-1.1767.5624-1.84-.243-.456-.7096-.7184-1.1934-.7227Zm-9.7565 1.418a.8768.8768 0 0 0-.877.877c0 .4846.3925.877.877.877a.8768.8768 0 0 0 .877-.877.8768.8768 0 0 0-.877-.877zm12.6434 0c-.4845 0-.879.3925-.879.877 0 .4846.3945.877.879.877a.8768.8768 0 0 0 .877-.877.8768.8768 0 0 0-.877-.877zM8.7927 11.459c-.179-.003-.2793.1107-.2793.416 0 .8097.3874 2.125 1.4279 2.924.207-.7123 1.3453-1.2832 1.5079-1.2012.2315.1167.2191.4417.6074.7266.3884-.285.374-.6098.6056-.7266.1627-.082 1.3009.4889 1.5079 1.2012 1.0404-.799 1.4278-2.1144 1.4278-2.924 0-1.2212-1.583.6402-3.5413.6485-1.4686-.0061-2.7266-1.0558-3.2639-1.0645zM4.312 14.4768c.5792.365 1.6964 2.2751 2.1056 3.0177.1371.2488.371.3536.582.3536.4188 0 .7465-.4138.0391-.9395-1.0636-.791-.6914-2.0846-.1836-2.1642a.4302.4302 0 0 1 .0664-.004c.4616 0 .666.7892.666.7892s.5959 1.4898 1.6213 2.508c.942.9356 1.062 1.703.4961 2.6661-.0164-.004-.0159.0236-.1484.2149-.1853.2673-.4322.4688-.7188.6152-.5062.2269-1.1397.2696-1.7833.2696-1.037 0-2.1017-.1824-2.6975-.336-.0293-.0075-3.6505-.9567-3.1916-1.8224.0771-.1454.2033-.2031.3633-.2031.6463 0 1.823.9551 2.3283.9551.113 0 .196-.0865.2285-.2031.2249-.8045-3.2787-1.0522-2.9846-2.1642.0519-.1967.193-.2757.3907-.2754.854 0 2.7704 1.4923 3.172 1.4923.0307 0 .0525-.0085.0645-.0274.2012-.3227.1096-.5865-1.3087-1.4395-1.4182-.8533-2.4315-1.329-1.8653-1.9416.0651-.0707.1574-.1015.2695-.1015.8611.0002 2.8948 1.84 2.8948 1.84s.5487.5683.8809.5683c.0762 0 .1416-.0315.1855-.1054.2355-.3946-2.1858-2.2183-2.3224-2.971-.0926-.51.0641-.7676.3555-.7676-.0006.008.1701-.0285.4942.1759zm16.2257.5918c-.1366.7526-2.5579 2.5764-2.3224 2.9709.044.074.1092.1055.1855.1055.3321 0 .881-.5684.881-.5684s2.0336-1.8397 2.8947-1.84c.1121 0 .2044.0308.2695.1016.5662.6125-.447 1.0882-1.8653 1.9415-1.4183.853-1.51 1.1168-1.3087 1.4396.012.0188.0337.0273.0644.0273.4016 0 2.3181-1.4923 3.1721-1.4923.1977-.0002.3388.0787.3907.2754.294 1.112-3.2095 1.3597-2.9846 2.1642.0325.1166.1156.2032.2285.2032.5054 0 1.682-.9552 2.3283-.9552.16 0 .2862.0577.3633.2032.459.8656-3.1623 1.8149-3.1916 1.8224-.5958.1535-1.6605.336-2.6975.336-.6351 0-1.261-.0409-1.7638-.2599-.2949-.1472-.5488-.3516-.7383-.625-.0411-.0682-.1026-.1476-.1426-.205-.5726-.9679-.455-1.7371.4903-2.676 1.0254-1.0182 1.6212-2.508 1.6212-2.508s.2044-.7891.666-.7891a.4318.4318 0 0 1 .0665.0039c.5078.0796.88 1.3732-.1836 2.1642-.7074.5257-.3797.9395.039.9395.211 0 .445-.1047.5821-.3535.4092-.7426 1.5264-2.6527 2.1056-3.0178.5588-.3524.99-.1816.8497.5918z"/></svg><span>timm</span></h1>
   <p>Train an image classifier or collect predictions and embeddings.</p>
 </header>
 
-<!-- ── Live-job banner: the fragment is a launcher, the Queue is the durable view ── -->
-<div id="tm-live-banner" class="tm-live-banner" style="display:none">
-  <span id="tm-live-status" class="tm-queue-status plugin-status-running">running</span>
-  <span id="tm-live-title" class="tm-live-title">timm job</span>
-  <span id="tm-live-detail" class="tm-live-detail"></span>
-  <span id="tm-live-error" class="tm-live-error" style="display:none"></span>
-  <span class="tm-live-actions">
-    <a id="tm-live-open" href="#" class="btn btn-sm btn-secondary" style="display:none">Open</a>
-    <span class="text-muted" style="font-size:10px">Watch it in the Queue &amp; Progress panel</span>
-  </span>
+<!-- ── Presets: the SDK's preset bar renders here (_tlcPluginPresets) ── -->
+<div id="timm-presets"></div>
+
+<!-- The fields of a mode are those its model's `when` names: the runtime hides the others and leaves them out. -->
+<div class="plugin-workflow-grid" data-mode-field="mode">
+<!-- ── Data ─────────────────────────────────────────────────── -->
+<div class="plugin-wide card">
+  <div class="card-header">
+    <div class="card-title"><span class="plugin-section-number">1</span> Data</div>
+  </div>
+  <div class="card-body">
+    <div class="plugin-table-pair">
+      <div class="form-group">
+        <label class="form-label required" for="timm-train-table">Training table</label>
+        <tlc-table-field id="timm-train-table" name="train_table_url" placeholder="Paste URL or click Browse…"
+                         required></tlc-table-field>
+        <div class="form-help">A table of images; to train, with a label column of classes.</div>
+      </div>
+      <div class="plugin-table-swap">
+        <button type="button" class="btn btn-ghost btn-sm" id="timm-swap" title="Swap the training and validation tables"
+                aria-label="Swap the training and validation tables"
+                style="font-size:13px;padding:1px 6px;line-height:1">&#x21C5;</button>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="timm-val-table">Validation table <span class="text-muted">(optional)</span></label>
+        <tlc-table-field id="timm-val-table" name="val_table_url" placeholder="Paste URL or click Browse…"></tlc-table-field>
+        <div class="form-help">Leave empty to validate on the training table.</div>
+      </div>
+    </div>
+
+    <div class="timm-check">
+      <input type="checkbox" id="timm-use-latest" name="use_latest">
+      <label for="timm-use-latest">Use the latest table revision when the job starts</label>
+    </div>
+
+    <div class="plugin-form-grid">
+      <div class="form-group">
+        <span class="form-label">Task</span>
+        <div class="timm-task-line" data-check-room>
+          <span id="timm-task" class="plugin-task-badge" hidden></span>
+          <span id="timm-classes" class="text-sm text-muted"></span>
+        </div>
+      </div>
+      <div class="form-group">
+        <span class="form-label">Columns and rows</span>
+        <div id="timm-data-facts" class="text-sm" data-check-room></div>
+      </div>
+    </div>
+  </div>
 </div>
 
-<!-- ── Presets: the SDK's preset bar renders here (_tlcPluginPresets) ── -->
-<div id="tm-presets"></div>
-
-    <!-- ── Input Tables ──────────────────────────────────── -->
-    <div class="plugin-workflow-grid">
-    <div class="plugin-wide card mb-16">
-      <div class="card-header">
-        <div class="card-title"><span class="plugin-section-number">1</span> Data</div>
+<!-- ── Model ────────────────────────────────────────────────── -->
+<div class="card">
+  <div class="card-header">
+    <div class="card-title"><span class="plugin-section-number">2</span> Model</div>
+  </div>
+  <div class="card-body">
+    <div class="plugin-form-grid">
+      <div class="form-group">
+        <label class="form-label required" for="timm-model">Model</label>
+        <div class="timm-model-search">
+          <input type="text" id="timm-model" name="model_name" class="form-control" required data-needs="Choose a model"
+                 placeholder="Search models (e.g. resnet50, vit)…" spellcheck="false" role="combobox"
+                 aria-autocomplete="list" aria-expanded="false" aria-controls="timm-model-dropdown">
+          <div id="timm-model-dropdown" class="timm-model-dropdown" role="listbox" aria-label="timm models"></div>
+        </div>
+        <div class="form-help" id="timm-model-info"></div>
+        <div class="form-help">Search by name or family (resnet, vit, efficientnet); popular models come first. A Hugging Face Hub model is hf-hub:timm/….</div>
       </div>
-      <div class="card-body">
-        <div class="plugin-table-pair">
+      <div class="form-group">
+        <label class="form-label" for="timm-mode" id="timm-mode-label">Mode</label>
+        <div class="segmented-control" id="timm-mode-buttons" role="group" aria-labelledby="timm-mode-label">
+          <button type="button" class="btn btn-sm" data-mode="train">Train</button>
+          <button type="button" class="btn btn-sm" data-mode="collect">Collect</button>
+        </div>
+        <!-- The mode the two buttons above stand for. -->
+        <select id="timm-mode" name="mode" hidden>
+          <option value="train" data-help="Fine-tune the model, then collect 3LC metrics with its best epoch.">Train</option>
+          <option value="collect" data-help="Collect 3LC metrics with the model as it is, without training.">Collect</option>
+        </select>
+        <div class="form-help" id="timm-mode-help"></div>
+      </div>
+    </div>
+    <div class="form-help" id="timm-model-facts" data-check-room></div>
+
+    <div class="form-group" style="margin-top:8px">
+      <label class="form-label" for="timm-pretrained">Pretrained Model URL <span class="text-muted">(optional)</span></label>
+      <input type="text" id="timm-pretrained" name="pretrained_model_url" class="form-control" data-source="file"
+             data-accept="*.pt,*.pth" placeholder="A .pt or .pth checkpoint; empty: timm's pretrained weights">
+      <div class="form-help">A checkpoint of the model above to start from.</div>
+    </div>
+
+    <div class="plugin-param-group">
+      <div class="plugin-param-group-label">timm settings</div>
+      <div class="timm-check" data-modes="train">
+        <input type="checkbox" id="timm-copy-model" name="copy_model_to_run">
+        <label for="timm-copy-model">Copy best model to run folder <span class="text-muted">(store checkpoint alongside run data)</span></label>
+      </div>
+      <div class="plugin-form-grid">
+        <div class="form-group" data-modes="train">
+          <label class="form-label" for="timm-epochs">Epochs</label>
+          <input type="number" id="timm-epochs" name="epochs" class="form-control">
+          <div class="form-help">Passes over the training table.</div>
+        </div>
         <div class="form-group">
-          <!-- The Hub's required style: a red * on the label, a red wash while the field is empty. -->
-          <label class="form-label required" for="tm-train-url">Training table</label>
-          <!-- The Hub's table field: Browse…, or a double-click in the empty field, opens Browse Tables. -->
-          <tlc-table-field id="tm-train-url" placeholder="Paste URL or click Browse…" required
-                           oninput="tmOnTrainTableChange()"></tlc-table-field>
-          <div class="form-help">Select your training data table. Task type and class names are auto-detected from the table schema.</div>
-        </div>
-        <div class="plugin-table-swap">
-          <button type="button" class="btn btn-ghost btn-sm" id="tm-swap-btn" onclick="tmSwapUrls()"
-                  title="Swap train / val URLs" data-title="Swap train / val URLs"
-                  style="font-size:13px;padding:1px 6px;line-height:1">&#x21C5;</button>
+          <label class="form-label" for="timm-batch">Batch Size</label>
+          <input type="number" id="timm-batch" name="batch" class="form-control">
+          <div class="form-help">Images per batch.</div>
         </div>
         <div class="form-group">
-          <label class="form-label" for="tm-val-url">Validation table <span class="text-muted">(optional — uses train table if empty)</span></label>
-          <tlc-table-field id="tm-val-url" placeholder="Paste URL or click Browse…"></tlc-table-field>
-          <div class="form-help">Optional validation set for tracking accuracy during training. Leave empty to validate on the training table.</div>
+          <label class="form-label" for="timm-workers">Workers</label>
+          <input type="number" id="timm-workers" name="workers" class="form-control">
+          <div class="form-help">Data loader processes; 0 loads in the job's own process.</div>
         </div>
-
-        </div><!-- /plugin-table-pair -->
-
-        <div style="display:flex;align-items:center;gap:6px;margin-bottom:10px">
-          <input type="checkbox" id="tm-use-latest">
-          <label for="tm-use-latest" style="cursor:pointer;font-size:10px">
-            Use the latest table revision when the job starts
-          </label>
+        <div class="form-group">
+          <label class="form-label" for="timm-imgsz">Image Size</label>
+          <input type="number" id="timm-imgsz" name="imgsz" class="form-control" placeholder="The model's own">
+          <div class="form-help">Images are scaled to this many pixels. Empty: the model's own size, the only one a ViT takes.</div>
         </div>
+        <div class="form-group" data-modes="train">
+          <label class="form-label" for="timm-lr0">Learning Rate</label>
+          <input type="number" id="timm-lr0" name="lr0" class="form-control" step="any">
+          <div class="form-help">The learning rate after warmup.</div>
+        </div>
+        <div class="form-group" data-modes="train">
+          <label class="form-label" for="timm-weight-decay">Weight Decay</label>
+          <input type="number" id="timm-weight-decay" name="weight_decay" class="form-control" step="any">
+        </div>
+        <div class="form-group" data-modes="train">
+          <label class="form-label" for="timm-optimizer">Optimizer</label>
+          <select id="timm-optimizer" name="optimizer" class="form-control">
+            <option value="adamw">AdamW</option>
+            <option value="adam">Adam</option>
+            <option value="sgd">SGD</option>
+            <option value="lamb">LAMB</option>
+          </select>
+        </div>
+        <div class="form-group" data-modes="train">
+          <label class="form-label" for="timm-scheduler">Scheduler</label>
+          <select id="timm-scheduler" name="scheduler" class="form-control">
+            <option value="cosine">Cosine</option>
+            <option value="step">Step</option>
+            <option value="plateau">Plateau</option>
+          </select>
+          <div class="form-help">How the learning rate falls after warmup.</div>
+        </div>
+        <div class="form-group" data-modes="train">
+          <label class="form-label" for="timm-warmup">Warmup Epochs</label>
+          <input type="number" id="timm-warmup" name="warmup_epochs" class="form-control">
+          <div class="form-help">Epochs over which the learning rate rises to its value.</div>
+        </div>
+        <div class="form-group" data-modes="train">
+          <label class="form-label" for="timm-auto-augment">Auto Augment</label>
+          <select id="timm-auto-augment" name="auto_augment" class="form-control">
+            <option value="" title="No automatic augmentation: only resizing, flips and jitter">None</option>
+            <option value="rand-m9-mstd0.5" title="Two of 14 transforms (rotate, shear, translate…) at each image, of moderate strength (magnitude 9 of 30)">RandAugment (m9)</option>
+            <option value="rand-m15-mstd0.5" title="RandAugment of greater strength (magnitude 15 of 30), for larger tables and longer training">RandAugment (m15)</option>
+            <option value="trivialaugment" title="One random transform of random strength at each image: nothing to tune, and often as good">TrivialAugment</option>
+          </select>
+        </div>
+        <div class="form-group" data-modes="train">
+          <label class="form-label" for="timm-erasing">Random Erasing</label>
+          <input type="number" id="timm-erasing" name="erasing" class="form-control" step="any">
+          <div class="form-help">The chance of erasing a random rectangle of each image.</div>
+        </div>
+        <div class="form-group" data-modes="train">
+          <label class="form-label" for="timm-mixup">MixUp Alpha</label>
+          <input type="number" id="timm-mixup" name="mixup_alpha" class="form-control" step="any">
+          <div class="form-help">0 mixes no images.</div>
+        </div>
+        <div class="form-group" data-modes="train">
+          <label class="form-label" for="timm-cutmix">CutMix Alpha</label>
+          <input type="number" id="timm-cutmix" name="cutmix_alpha" class="form-control" step="any">
+          <div class="form-help">0 cuts no images.</div>
+        </div>
+      </div>
+      <div class="timm-checks">
+        <div class="timm-check" data-modes="train">
+          <input type="checkbox" id="timm-hflip" name="hflip">
+          <label for="timm-hflip">Horizontal Flip</label>
+        </div>
+        <div class="timm-check" data-modes="train">
+          <input type="checkbox" id="timm-color-jitter" name="color_jitter">
+          <label for="timm-color-jitter">Color Jitter</label>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
 
-        <!-- Detected task + columns -->
-        <div id="tm-detection-area" class="plugin-form-grid">
-          <div class="form-group">
-            <label class="form-label">Detected Task</label>
-            <div>
-              <span id="tm-task-badge" class="plugin-task-badge">--</span>
-              <span id="tm-task-detail" class="text-sm text-muted" style="margin-left:6px"></span>
-            </div>
-            <div id="tm-class-names" class="tm-class-list"></div>
-          </div>
-          <div class="form-group">
-            <label class="form-label">Columns</label>
-            <div class="text-sm">
-              Image: <strong id="tm-image-col">--</strong>
-              &nbsp; Label: <strong id="tm-label-col">--</strong>
-              <span id="tm-num-classes" class="text-muted"></span>
-            </div>
-          </div>
+<!-- ── Output & metrics ─────────────────────────────────────── -->
+<div class="card">
+  <div class="card-header">
+    <div class="card-title"><span class="plugin-section-number">3</span> Output &amp; metrics</div>
+  </div>
+  <div class="card-body">
+    <div class="plugin-form-grid">
+      <div class="form-group">
+        <label class="form-label" for="timm-project">3LC Project</label>
+        <input type="text" id="timm-project" name="project" class="form-control" placeholder="Project from train table">
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="timm-run">Run Name</label>
+        <input type="text" id="timm-run" name="run" class="form-control" placeholder="Auto-generated if empty">
+      </div>
+    </div>
+
+    <div class="plugin-param-group">
+      <div class="plugin-param-group-label">3LC metrics</div>
+      <div class="plugin-form-grid">
+        <div class="form-group">
+          <label class="form-label" for="timm-image-dim">Image Embeddings</label>
+          <select id="timm-image-dim" name="image_embeddings_dim" class="form-control">
+            <option value="0">Disabled</option>
+            <option value="2">2D</option>
+            <option value="3">3D</option>
+          </select>
+          <div class="form-help">The dimensions of each image's embedding.</div>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="timm-image-reducer">Image Embeddings Reducer</label>
+          <select id="timm-image-reducer" name="image_embeddings_reducer" class="form-control">
+            <option value="umap">UMAP</option>
+            <option value="pacmap">PaCMAP</option>
+          </select>
+          <div class="form-help">How image embeddings are reduced to those dimensions.</div>
+        </div>
+        <div class="form-group" data-modes="train">
+          <label class="form-label" for="timm-collection-start">Collection Start Epoch</label>
+          <input type="number" id="timm-collection-start" name="collection_epoch_start" class="form-control"
+                 placeholder="Best epoch only">
+          <div class="form-help">The first epoch after which metrics are collected. Empty: only once training has ended, with the best epoch's model.</div>
+        </div>
+        <div class="form-group" data-modes="train">
+          <label class="form-label" for="timm-collection-interval">Collection Interval</label>
+          <input type="number" id="timm-collection-interval" name="collection_epoch_interval" class="form-control">
+          <div class="form-help">Collect metrics every this many epochs from the start epoch.</div>
+        </div>
+      </div>
+      <div class="timm-checks">
+        <div class="timm-check">
+          <input type="checkbox" id="timm-keep-full" name="image_embeddings_keep_full">
+          <label for="timm-keep-full">Keep full (unreduced) embeddings</label>
+        </div>
+        <div class="timm-check">
+          <input type="checkbox" id="timm-collect-loss" name="collect_loss">
+          <label for="timm-collect-loss">Collect Loss</label>
+        </div>
+        <div class="timm-check">
+          <input type="checkbox" id="timm-val-only" name="collection_val_only">
+          <label for="timm-val-only">Val Only Collection</label>
+        </div>
+        <div class="timm-check" data-modes="train">
+          <input type="checkbox" id="timm-sampling-weights" name="sampling_weights">
+          <label for="timm-sampling-weights">Sampling Weights</label>
+        </div>
+        <div class="timm-check" data-modes="train">
+          <input type="checkbox" id="timm-exclude-zero" name="exclude_zero_weight_training">
+          <label for="timm-exclude-zero">Exclude Zero (Train)</label>
+        </div>
+        <div class="timm-check" data-modes="train">
+          <input type="checkbox" id="timm-collection-disable" name="collection_disable">
+          <label for="timm-collection-disable">Disable Collection</label>
         </div>
       </div>
     </div>
 
-    <!-- ── Step 3: timm Settings ─────────────────────────── -->
-    <div class="card mb-16">
-      <div class="card-header">
-        <div class="card-title"><span class="plugin-section-number">2</span> Model</div>
-      </div>
-      <div class="card-body">
-
-        <div class="plugin-form-grid">
-          <!-- Model search -->
-          <div class="form-group">
-            <label class="form-label required" for="tm-model-search">Model</label>
-            <div class="tm-model-search">
-              <input type="text" id="tm-model-search" class="form-control" required
-                     placeholder="Search models (e.g. resnet50, vit)..."
-                     oninput="tmFilterModels()" onfocus="tmOpenModelDropdown()" onchange="tmOnModelTyped()"
-                     autocomplete="off">
-              <div id="tm-model-dropdown" class="tm-model-dropdown"></div>
-            </div>
-            <div id="tm-model-info" class="text-sm text-muted" style="margin-top:3px"></div>
-            <div class="form-help">Search by name or family (e.g. "resnet", "vit", "efficientnet"). Popular models are shown first.</div>
-          </div>
-          <!-- Mode toggle -->
-          <div class="form-group">
-            <label class="form-label">Mode</label>
-            <div class="segmented-control" role="group" aria-label="Mode">
-              <button type="button" class="btn btn-sm active" aria-pressed="true" id="tm-mode-train"
-                      onclick="tmSetMode('train')">Train</button>
-              <button type="button" class="btn btn-sm" aria-pressed="false" id="tm-mode-collect"
-                      onclick="tmSetMode('collect')">Collect</button>
-            </div>
-            <div class="text-sm text-muted" id="tm-mode-help" style="margin-top:3px">
-              Train a model with 3LC metrics collection.
-            </div>
-          </div>
-        </div>
-
-        <!-- Training params -->
-        <div id="tm-train-params">
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:10px;margin-top:8px">
-            <div class="form-group" style="margin-bottom:0">
-              <label class="form-label">Epochs</label>
-              <input type="number" id="tm-epochs" class="form-control" value="20" min="1" max="1000" step="1" data-param-id="epochs">
-            </div>
-            <div class="form-group" style="margin-bottom:0">
-              <label class="form-label">Batch Size</label>
-              <input type="number" id="tm-batch" class="form-control" value="32" min="1" max="512" step="1" data-param-id="batch_size">
-            </div>
-            <div class="form-group" style="margin-bottom:0">
-              <label class="form-label">Workers</label>
-              <input type="number" id="tm-workers" class="form-control" value="8" min="0" max="32" step="1" data-param-id="num_workers">
-            </div>
-            <div class="form-group" style="margin-bottom:0">
-              <label class="form-label">Image Size</label>
-              <input type="number" id="tm-imgsz" class="form-control" value="224" min="32" max="1024" step="32" data-param-id="image_size">
-            </div>
-            <div class="form-group" style="margin-bottom:0">
-              <label class="form-label">Learning Rate</label>
-              <input type="number" id="tm-lr" class="form-control" value="0.001" min="0.00001" max="1.0" step="0.0001" data-param-id="lr">
-            </div>
-          </div>
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:10px;margin-top:8px">
-            <div class="form-group" style="margin-bottom:0">
-              <label class="form-label">Weight Decay</label>
-              <input type="number" id="tm-wd" class="form-control" value="0.0001" min="0" max="1.0" step="0.0001" data-param-id="weight_decay">
-            </div>
-            <div class="form-group" style="margin-bottom:0">
-              <label class="form-label">Optimizer</label>
-              <select id="tm-optimizer" class="form-control" data-param-id="optimizer">
-                <option value="adamw">AdamW</option>
-                <option value="adam">Adam</option>
-                <option value="sgd">SGD</option>
-                <option value="lamb">LAMB</option>
-              </select>
-            </div>
-            <div class="form-group" style="margin-bottom:0">
-              <label class="form-label">Scheduler</label>
-              <select id="tm-scheduler" class="form-control" data-param-id="scheduler">
-                <option value="cosine">Cosine</option>
-                <option value="step">Step</option>
-                <option value="plateau">Plateau</option>
-              </select>
-            </div>
-            <div class="form-group" style="margin-bottom:0">
-              <label class="form-label">Warmup Epochs</label>
-              <input type="number" id="tm-warmup" class="form-control" value="3" min="0" max="50" step="1" data-param-id="warmup_epochs">
-            </div>
-          </div>
-
-          <!-- Augmentation -->
-          <div style="margin-top:10px">
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:10px">
-              <div class="form-group" style="margin-bottom:0">
-                <label class="form-label">Auto Augment</label>
-                <select id="tm-autoaug" class="form-control" data-param-id="auto_augment"
-                        title="Automatic augmentation policy applied during training">
-                  <option value="" title="No automatic augmentation — only basic transforms (resize, flip, jitter)">None</option>
-                  <option value="rand-m9-mstd0.5" selected title="Randomly applies 2 of 14 transforms (rotate, shear, translate, etc.) at moderate intensity (magnitude 9/30)">RandAugment (m9)</option>
-                  <option value="rand-m15-mstd0.5" title="Same as RandAugment but stronger intensity (magnitude 15/30) — better for larger datasets and longer training">RandAugment (m15)</option>
-                  <option value="trivialaugment" title="Applies a single random transform at random intensity per image — simpler than RandAugment, no tuning needed, often equally effective">TrivialAugment</option>
-                </select>
-              </div>
-              <div class="form-group" style="margin-bottom:0">
-                <label class="form-label">Random Erasing</label>
-                <input type="number" id="tm-reprob" class="form-control" value="0.0" min="0" max="1" step="0.05" data-param-id="reprob">
-              </div>
-              <div class="form-group" style="margin-bottom:0">
-                <label class="form-label">MixUp Alpha</label>
-                <input type="number" id="tm-mixup" class="form-control" value="0.0" min="0" max="1" step="0.1" data-param-id="mixup_alpha">
-              </div>
-              <div class="form-group" style="margin-bottom:0">
-                <label class="form-label">CutMix Alpha</label>
-                <input type="number" id="tm-cutmix" class="form-control" value="0.0" min="0" max="1" step="0.1" data-param-id="cutmix_alpha">
-              </div>
-            </div>
-            <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-top:8px">
-              <div style="display:flex;align-items:center;gap:5px">
-                <input type="checkbox" id="tm-hflip" checked style="accent-color:var(--accent);width:15px;height:15px" data-param-id="hflip">
-                <label class="text-sm" style="cursor:pointer" onclick="document.getElementById('tm-hflip').click()">Horizontal Flip</label>
-              </div>
-              <div style="display:flex;align-items:center;gap:5px">
-                <input type="checkbox" id="tm-color-jitter" checked style="accent-color:var(--accent);width:15px;height:15px" data-param-id="color_jitter">
-                <label class="text-sm" style="cursor:pointer" onclick="document.getElementById('tm-color-jitter').click()">Color Jitter</label>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Pretrained Model URL (fine-tune from existing checkpoint) -->
-        <div class="form-group" style="margin-top:10px">
-          <label class="form-label" for="tm-pretrained-url">Pretrained Model URL <span class="text-muted">(optional — fine-tune from existing checkpoint)</span></label>
-          <!-- SDK data-source widget (rendered at init): text input keeps id tm-pretrained-url,
-               plus a Browse… panel backed by the SDK's /browse route. -->
-          <div id="tm-pretrained-ds"></div>
-        </div>
-
-        <div style="display:flex;align-items:center;gap:6px;margin-bottom:10px">
-          <input type="checkbox" id="tm-copy-model" checked>
-          <label for="tm-copy-model" style="cursor:pointer;font-size:10px">
-            Copy best model to run folder
-            <span class="text-muted">(store checkpoint alongside run data)</span>
-          </label>
-        </div>
-      </div>
+    <!-- The preset the form is unchanged from, which the run stamps as used; set as the job starts. -->
+    <input type="text" id="timm-config-id" name="config_id" hidden>
+    <div class="plugin-action-bar">
+      <button type="button" class="btn btn-primary" data-start aria-describedby="timm-start-why" disabled>Start timm</button>
     </div>
-
-    <!-- ── Step 4: 3LC Settings ──────────────────────────── -->
-    <div class="card mb-16">
-      <div class="card-header">
-        <div class="card-title"><span class="plugin-section-number">3</span> Output &amp; metrics</div>
-      </div>
-      <div class="card-body">
-        <div class="plugin-form-grid">
-          <div class="form-group" style="margin-bottom:0">
-            <label class="form-label" for="tm-3lc-project">3LC Project</label>
-            <input type="text" id="tm-3lc-project" class="form-control" placeholder="Project from train table">
-          </div>
-          <div class="form-group" style="margin-bottom:0">
-            <label class="form-label" for="tm-run-name">Run Name</label>
-            <input type="text" id="tm-run-name" class="form-control" placeholder="Auto-generated if empty">
-          </div>
-        </div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:10px;margin-top:8px">
-          <div class="form-group" style="margin-bottom:0">
-            <label class="form-label">Embeddings Dim</label>
-            <select id="tm-embed-dim" class="form-control" data-param-id="image_embeddings_dim">
-              <option value="0">Disabled</option>
-              <option value="2" selected>2D</option>
-              <option value="3">3D</option>
-            </select>
-          </div>
-          <div class="form-group" style="margin-bottom:0">
-            <label class="form-label">Embeddings Reducer</label>
-            <select id="tm-embed-reducer" class="form-control" data-param-id="image_embeddings_reducer">
-              <option value="umap" selected>UMAP</option>
-              <option value="pacmap">PaCMAP</option>
-            </select>
-          </div>
-          <div class="form-group plugin-field-wide" style="margin-bottom:0;display:flex;align-items:center;gap:6px;padding-top:18px">
-            <input type="checkbox" id="tm-full-embed" data-param-id="write_full_embeddings">
-            <label for="tm-full-embed" style="font-size:11px;color:var(--text);cursor:pointer">Keep full (unreduced) embeddings</label>
-          </div>
-          <div class="form-group" style="margin-bottom:0">
-            <label class="form-label">Collection Start Epoch</label>
-            <input type="number" id="tm-collect-start" class="form-control" value="" min="1" max="1000" step="1" data-param-id="collection_epoch_start" placeholder="best only">
-          </div>
-          <div class="form-group" style="margin-bottom:0">
-            <label class="form-label">Collection Interval</label>
-            <input type="number" id="tm-collect-interval" class="form-control" value="1" min="1" max="100" step="1" data-param-id="collection_interval" title="Collect every N epochs from the start epoch onward. Ignored unless a start epoch is set.">
-          </div>
-        </div>
-        <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-top:8px">
-          <div style="display:flex;align-items:center;gap:5px">
-            <input type="checkbox" id="tm-collect-loss" checked style="accent-color:var(--accent);width:15px;height:15px" data-param-id="collect_loss">
-            <label class="text-sm" style="cursor:pointer" onclick="document.getElementById('tm-collect-loss').click()">Collect Loss</label>
-          </div>
-          <div style="display:flex;align-items:center;gap:5px">
-            <input type="checkbox" id="tm-sampling-weights" style="accent-color:var(--accent);width:15px;height:15px" data-param-id="sampling_weights">
-            <label class="text-sm" style="cursor:pointer" onclick="document.getElementById('tm-sampling-weights').click()">Sampling Weights</label>
-          </div>
-          <div style="display:flex;align-items:center;gap:5px">
-            <input type="checkbox" id="tm-exclude-zero-train" style="accent-color:var(--accent);width:15px;height:15px" data-param-id="exclude_zero_weight_training">
-            <label class="text-sm" style="cursor:pointer" onclick="document.getElementById('tm-exclude-zero-train').click()">Exclude Zero (Train)</label>
-          </div>
-          <div style="display:flex;align-items:center;gap:5px">
-            <input type="checkbox" id="tm-val-only" style="accent-color:var(--accent);width:15px;height:15px" data-param-id="collection_val_only">
-            <label class="text-sm" style="cursor:pointer" onclick="document.getElementById('tm-val-only').click()">Val Only Collection</label>
-          </div>
-          <div style="display:flex;align-items:center;gap:5px">
-            <input type="checkbox" id="tm-disable-collection" style="accent-color:var(--accent);width:15px;height:15px" data-param-id="collection_disable">
-            <label class="text-sm" style="cursor:pointer" onclick="document.getElementById('tm-disable-collection').click()">Disable Collection</label>
-          </div>
-        </div>
-
-        <!-- Actions -->
-        <div class="plugin-action-bar">
-          <button class="btn btn-primary" id="tm-train-btn" onclick="tmStartTraining()"
-                  aria-describedby="tm-train-why">Start timm Training</button>
-        </div>
-        <!-- Why Start cannot run yet (tmGate). Always one line high, so the page does not move as it comes and goes. -->
-        <div class="text-sm text-muted" id="tm-train-why" style="margin-top:6px;line-height:1.5;min-height:1.5em"></div>
-      </div>
-    </div>
-
-    <!-- ── Queue & Progress ─────────────────────────────── -->
-    <div class="card mb-16">
-      <div class="card-header">
-        <div class="card-title">Job status</div>
-      </div>
-      <div class="card-body">
-        <div id="tm-current-job" style="display:none">
-          <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
-            <span id="tm-current-label" class="text-sm" style="font-weight:600">--</span>
-            <span id="tm-current-status" class="tm-queue-status plugin-status-running">running</span>
-            <span style="margin-left:auto;display:flex;gap:6px;align-items:center">
-              <a id="tm-current-run-link" href="#" class="btn btn-sm btn-secondary" style="display:none">Open</a>
-              <button class="btn btn-danger btn-sm" id="tm-stop-btn" style="display:none" onclick="tmStopCurrentJob()">Stop</button>
-            </span>
-          </div>
-          <div id="tm-current-info" class="tm-job-info" style="margin-bottom:6px"></div>
-          <div style="margin-bottom:4px">
-            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:3px">
-              <span id="tm-epoch-label" class="text-sm">Epoch 0/0</span>
-              <span id="tm-pct-label" class="text-sm" style="font-weight:600">0%</span>
-            </div>
-            <div class="plugin-progress-wrap">
-              <div id="tm-epoch-bar" class="plugin-progress-bar" style="width:0%"></div>
-            </div>
-          </div>
-          <div id="tm-timing" class="text-sm text-muted" style="margin-bottom:6px"></div>
-          <div id="tm-current-metrics" class="tm-metrics"></div>
-        </div>
-        <div id="tm-no-current" class="text-sm text-muted">No active job.</div>
-      </div>
-    </div>
-
-    <!-- ── Log ──────────────────────────────────────────── -->
-    <div class="card mb-16">
-      <div class="card-header">
-        <div class="card-title">Log</div>
-      </div>
-      <div class="card-body" style="padding:0">
-        <div id="tm-log" class="plugin-log-area tm-log-area"></div>
-      </div>
-    </div>
+    <div id="timm-start-why" class="text-sm text-muted timm-why" data-start-why></div>
+  </div>
+</div>
 </div><!-- /plugin-workflow-grid -->
 
-</div>
+<!-- timm's jobs: the ones under way and the last that ended, each with its progress, metrics, Open and Stop. -->
+<tlc-job-list heading="timm jobs"></tlc-job-list>
+
+<details class="plugin-help"><summary>What timm does</summary>
+  <p>Fine-tune any of 1,000+ <a href="https://huggingface.co/docs/timm" target="_blank" rel="noopener">timm</a> vision models (ViTs, ResNets, EfficientNets, ConvNeXt) on your 3LC tables, with per-sample metrics for finding and fixing data problems.</p>
+  <p>1,000+ models: search and pick from the whole timm model zoo.</p>
+  <p>Per-sample loss: track each sample's loss to find mislabeled or hard examples.</p>
+  <p>Embeddings: collect UMAP or PaCMAP embeddings for clustering in the Dashboard.</p>
+  <p>Collect mode: run the model once, without training, to collect metrics.</p>
+</details>
+</div><!-- /plugin-page -->
 
 <script>
-// timm UI — SocketIO handlers, form logic, config management
+(function() {
+  'use strict';
 
-// ── State ─────────────────────────────────────────────────────
-var tmSocket = null;
-var tmPresets = null;           // the SDK's preset bar (_tlcPluginPresets), once mounted
-var _tmInitialParams = null;    // the parameter fields as the page loaded: Default settings
-var tmModelsCache = null;       // [{name, family, popular}]
-var tmModelsLoading = false;
-var tmModelsLoadError = false;
-var tmModelInfoAsked = 0;        // the latest model whose info was asked; older answers are dropped
-var tmDetectedTask = null;
-var tmDetectedImageCol = "";
-var tmDetectedLabelCol = "";
-var tmCurrentMode = "train";
-var _tmCurrentJobId = null;
-var tmDetecting = false;        // the train table is being read (from the change, through the debounce)
-var tmTaskError = "";           // why the train table could not be read; "" when it was, or is not yet
-var _tmSubmitting = false;      // Start was pressed and the run request has not answered yet
+  var API = window.PLUGIN_API;
+  var page = document.getElementById('timm-page');
+  var train = document.getElementById('timm-train-table');
+  var val = document.getElementById('timm-val-table');
+  var modeField = document.getElementById('timm-mode');
+  var modelField = document.getElementById('timm-model');
+  var imgszField = document.getElementById('timm-imgsz');
+  var projectField = document.getElementById('timm-project');
+  var swap = document.getElementById('timm-swap');
+  var MODELS_TIMEOUT_MS = 60000;  // a cold worker imports torch and lists timm's models before it answers
 
-var TM_COMPUTE_URL = PLUGIN_API.getConfig("compute_service_url");
-
-// ── Helpers ───────────────────────────────────────────────────
-function _tmFetch(path, opts) {
-  opts = opts || {};
-  // The venv worker can be cold on first use — it imports torch and builds the
-  // timm model registry on startup, which can exceed authFetch's default 10s
-  // abort and surface as "AbortError: signal is aborted without reason". Give
-  // worker calls a more generous default; callers may still override per-request.
-  if (opts.timeout === undefined) opts.timeout = 60000;
-  return PLUGIN_API.authFetch(TM_COMPUTE_URL + path, opts);
-}
-
-function _tmFetchJson(path, opts) {
-  return _tmFetch(path, opts).then(function(r) { return r.json(); });
-}
-
-function _tmPost(path, body) {
-  return _tmFetchJson(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-}
-
-function _esc(s) { var d = document.createElement("div"); d.textContent = s; return d.innerHTML; }
-
-function _tmSetTaskBadge(task, detail) {
-  var badge = document.getElementById("tm-task-badge");
-  var detailEl = document.getElementById("tm-task-detail");
-  badge.textContent = task === "error" ? "error" : task.replace(/_/g, " ");
-  badge.className = "tm-task-badge-" + (task === "error" ? "unknown" : task);
-  detailEl.textContent = detail || "";
-}
-
-function _tmFmtDuration(sec) {
-  if (sec < 60) return Math.round(sec) + "s";
-  if (sec < 3600) return Math.floor(sec / 60) + "m " + Math.round(sec % 60) + "s";
-  return Math.floor(sec / 3600) + "h " + Math.floor((sec % 3600) / 60) + "m";
-}
-
-// ── SocketIO Connection ──────────────────────────────────────
-function tmInitSocket() {
-  var io = PLUGIN_API.libs.io;
-  if (!io) { tmLog("SocketIO not available"); return; }
-
-  tmSocket = io(TM_COMPUTE_URL + "/timm", {
-    transports: ["websocket", "polling"],
-    reconnection: true,
-    reconnectionDelay: 2000,
-  });
-
-  tmSocket.on("connect", function() { tmLog("Connected to Compute Service"); });
-  tmSocket.on("disconnect", function() { tmLog("Disconnected"); });
-  tmSocket.on("connect_error", function() {});
-
-  tmSocket.on("epoch_progress", function(data) {
-    tmShowCurrentJob(data.job_id);
-    var m = data.metrics || {};
-    var batch = m.batch || 0;
-    var totalBatches = m.total_batches || 0;
-    var phase = m.phase || "";
-    var timing = data.timing || {};
-
-    var epochFraction = totalBatches > 0 ? (batch / totalBatches) : 1;
-    var overallPct = ((data.epoch - 1 + epochFraction) / data.total_epochs) * 100;
-    overallPct = Math.min(overallPct, 100);
-    document.getElementById("tm-epoch-bar").style.width = overallPct.toFixed(1) + "%";
-    document.getElementById("tm-pct-label").textContent = Math.round(overallPct) + "%";
-
-    if (batch && totalBatches && phase) {
-      var phaseLabel = phase === "val" ? "Val" : "Train";
-      document.getElementById("tm-epoch-label").textContent =
-        "Epoch " + data.epoch + "/" + data.total_epochs + " · " + phaseLabel + " batch " + batch + "/" + totalBatches;
-    } else {
-      document.getElementById("tm-epoch-label").textContent =
-        "Epoch " + data.epoch + "/" + data.total_epochs;
-    }
-
-    var parts = [];
-    if (timing.elapsed_s !== undefined) parts.push("Elapsed: " + _tmFmtDuration(timing.elapsed_s));
-    if (timing.eta_s !== undefined) parts.push("ETA: " + _tmFmtDuration(timing.eta_s));
-    if (timing.avg_epoch_s !== undefined) parts.push("Per epoch: " + _tmFmtDuration(timing.avg_epoch_s));
-    document.getElementById("tm-timing").innerHTML = parts.join(' &nbsp;|&nbsp; ');
-
-    tmRenderMetrics(m);
-  });
-
-  tmSocket.on("job_status", function(data) {
-    tmShowCurrentJob(data.job_id);
-    tmLog("[" + data.job_id.slice(0, 8) + "] " + data.status + ": " + data.message);
-    // Show processing badge during collection phase
-    if (data.status === "collecting" || (data.message && data.message.indexOf("Collecting") === 0)) {
-      var metricsEl = document.getElementById("tm-current-metrics");
-      if (metricsEl) {
-        metricsEl.innerHTML = '<span class="plugin-status-running" style="display:inline-block;padding:3px 10px;border-radius:3px;font-size:10px;font-weight:600">' +
-          _esc(data.message || "Collecting metrics...") + '</span>';
-      }
-      document.getElementById("tm-epoch-label").textContent = "Collecting metrics";
-      document.getElementById("tm-epoch-bar").style.width = "100%";
-      document.getElementById("tm-pct-label").textContent = "";
-    }
-  });
-}
-
-// ── Generic job lifecycle (host job_update channel) ─────────────────────
-// Completion and failure are NOT plugin events: the plugin reports the run URL via
-// ctx.result and failures by raising, and the host's terminal job_update carries
-// run_url / error. The SDK's PluginJobs client (auto-injected by the host) tracks it.
-var _tmUntrack = null;
-
-function _tmTrackJob(jobId) {
-  if (!jobId || typeof PluginJobs === "undefined") return;
-  if (_tmUntrack) { _tmUntrack(); _tmUntrack = null; }
-  _tmUntrack = PluginJobs.track("/timm", jobId, {
-    onUpdate: function(job) { _tmRenderLiveBanner(job); },
-    onDone: function(job) {
-      _tmUntrack = null;
-      var status = job.status || "completed";
-      if (status === "completed") {
-        tmLog("Job completed." + (job.run_url ? " Run: " + job.run_url : ""));
-      } else {
-        tmLog("Job " + status + ".");
-      }
-      tmFinishCurrentJob(status, job);
-    },
-    onError: function(job) {
-      _tmUntrack = null;
-      tmLog("Job FAILED: " + (job.error || job.subtitle || "unknown error"));
-      tmFinishCurrentJob("failed", job);
-    },
-  });
-}
-
-// Where the Open button goes for a generic job record: the run detail page when the
-// job reported a run URL, else the project page when one is known.
-function _tmOpenHref(job, projectName) {
-  if (job && job.run_url) return "/runs/" + encodeURIComponent(job.run_url);
-  if (projectName) return "/projects/" + encodeURIComponent(projectName);
-  return "";
-}
-
-// Compact "job running — watch it in the Queue" state above the launch form. Fed by
-// the seed-on-mount list call and every job_update while the job is live; hidden
-// again once the job reaches a terminal state (the Queue panel is the durable view).
-function _tmRenderLiveBanner(job) {
-  var banner = document.getElementById("tm-live-banner");
-  if (!banner || !job) return;
-  var live = job.status === "queued" || job.status === "running";
-  if (!live) { banner.style.display = "none"; return; }
-  banner.style.display = "flex";
-  var statusEl = document.getElementById("tm-live-status");
-  statusEl.textContent = job.status;
-  statusEl.className = "tm-queue-status plugin-status-" + job.status;
-  document.getElementById("tm-live-title").textContent = job.title || "timm job";
-  var p = job.progress || {};
-  var detail = [];
-  if (p.label) detail.push(p.label);
-  if (typeof p.percent === "number" && p.percent >= 0) detail.push(Math.round(p.percent) + "%");
-  var t = p.timing || {};
-  if (t.eta_s !== undefined && t.eta_s !== null) detail.push("ETA " + _tmFmtDuration(t.eta_s));
-  document.getElementById("tm-live-detail").textContent = detail.join(" · ");
-  document.getElementById("tm-live-error").style.display = "none";
-  var openEl = document.getElementById("tm-live-open");
-  var href = _tmOpenHref(job, null);
-  openEl.style.display = href ? "" : "none";
-  if (href) openEl.href = href;
-}
-
-// Seed on mount: the fragment is torn down on navigation and job_update is live-only,
-// so ask the host which timm jobs are already queued/running and render their state
-// instead of an empty form over a live job.
-function _tmSeedFromHost() {
-  if (typeof PluginJobs === "undefined" || !PluginJobs.list) return;
-  PluginJobs.list("timm").then(function(jobs) {
-    var live = (jobs || []).filter(function(j) { return j.status === "queued" || j.status === "running"; });
-    if (!live.length) return;
-    var job = live[0];
-    _tmRenderLiveBanner(job);
-    tmShowCurrentJob(job.id, job.title || "timm job");
-    var statusEl = document.getElementById("tm-current-status");
-    statusEl.textContent = job.status;
-    statusEl.className = "tm-queue-status plugin-status-" + job.status;
-    var p = job.progress || {};
-    if (typeof p.percent === "number" && p.percent >= 0) {
-      document.getElementById("tm-epoch-bar").style.width = p.percent.toFixed(1) + "%";
-      document.getElementById("tm-pct-label").textContent = Math.round(p.percent) + "%";
-    }
-    if (p.label) document.getElementById("tm-epoch-label").textContent = p.label;
-    tmLog("Resumed tracking " + job.status + " job " + String(job.id).slice(0, 8));
-    _tmTrackJob(job.id);
-  }).catch(function(e) { tmLog("Could not list jobs: " + e); });
-}
-
-// ── Logging ──────────────────────────────────────────────────
-function tmLog(msg) {
-  var el = document.getElementById("tm-log");
-  if (!el) return;
-  var line = document.createElement("div");
-  line.textContent = "[" + new Date().toLocaleTimeString() + "] " + msg;
-  el.appendChild(line);
-  el.scrollTop = el.scrollHeight;
-}
-
-// ── Mode Toggle ─────────────────────────────────────────────
-function tmSetMode(mode) {
-  tmCurrentMode = mode;
-  var trainBtn = document.getElementById("tm-mode-train");
-  var collectBtn = document.getElementById("tm-mode-collect");
-  var helpEl = document.getElementById("tm-mode-help");
-  var startBtn = document.getElementById("tm-train-btn");
-  var trainParams = document.getElementById("tm-train-params");
-
-  if (mode === "collect") {
-    trainBtn.className = "btn btn-sm";
-    trainBtn.setAttribute("aria-pressed", "false");
-    collectBtn.className = "btn btn-sm active";
-    collectBtn.setAttribute("aria-pressed", "true");
-    helpEl.textContent = "Run inference and collect embeddings + predictions (no training).";
-    trainParams.style.display = "none";
-  } else {
-    trainBtn.className = "btn btn-sm active";
-    trainBtn.setAttribute("aria-pressed", "true");
-    collectBtn.className = "btn btn-sm";
-    collectBtn.setAttribute("aria-pressed", "false");
-    helpEl.textContent = "Train a model with 3LC metrics collection.";
-    trainParams.style.display = "";
+  function fire(field) {
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    field.dispatchEvent(new Event('change', { bubbles: true }));
   }
-  startBtn.textContent = tmStartLabel();
-  tmGate();
-}
 
-// ── Start: disabled until it can run, saying why ──
-// Start's label follows the mode; the reasons name it as the button shows it.
-function tmStartLabel() {
-  return tmCurrentMode === "collect" ? "Start Collection" : "Start timm Training";
-}
+  function urlOf(field) { return String(field.value || '').trim(); }
 
-// Why Start cannot run yet, as what to do to enable it; "" when it can.
-function tmStartBlocker() {
-  var label = tmStartLabel();
-  if (!document.getElementById("tm-train-url").value.trim()) return "Choose a train table to enable " + label + ".";
-  if (tmDetecting) return "Wait while the train table is read to enable " + label + ".";
-  if (tmTaskError) return "Choose another train table to enable " + label + ": this one could not be read.";
-  // "unknown" is a table without an image column (task_detection.py): nothing to train or collect on.
-  if (tmDetectedTask === "unknown") return "Choose a train table with an image column to enable " + label + ".";
-  // Any model name timm can create is fine, listed or not: an untagged name like resnet50 (timm picks its
-  // default weights) or an architecture fine-tuned from a Pretrained Model URL. The list is only a picker.
-  if (!document.getElementById("tm-model-search").value.trim()) return "Choose a model to enable " + label + ".";
-  if (typeof PluginJobs === "undefined") return "Reload the page to enable " + label + ".";
-  return "";
-}
+  function plural(n, word) { return n.toLocaleString() + ' ' + word + (n === 1 ? '' : 's'); }
 
-// Start, disabled while it cannot run, with the reason in its tooltip and on the line under it;
-// Swap, disabled while both table fields are empty, with the reason in its tooltip.
-function tmGate() {
-  var btn = document.getElementById("tm-train-btn");
-  var reason = tmStartBlocker();
-  btn.disabled = _tmSubmitting || !!reason;
-  btn.title = reason;
-  document.getElementById("tm-train-why").textContent = reason;  // the line keeps its height when empty
-  var swap = document.getElementById("tm-swap-btn");
-  var noTables = !document.getElementById("tm-train-url").value.trim() &&
-    !document.getElementById("tm-val-url").value.trim();
-  swap.disabled = noTables;
-  swap.title = noTables ? "Nothing to swap: both table fields are empty." : swap.dataset.title;
-}
-
-function _tmEnforceTaskMode(task) {
-  var trainBtn = document.getElementById("tm-mode-train");
-  if (task === "feature_extraction") {
-    tmSetMode("collect");
-    trainBtn.disabled = true;
-    trainBtn.title = "Choose a train table with a label column to enable Train.";
-  } else {
-    trainBtn.disabled = false;
-    trainBtn.title = "";
+  /* ── The host's project and the job's title, which the Hub and Compute read as the job's ── */
+  function hostField(name) {
+    var field = document.createElement('input');
+    field.type = 'text';
+    field.hidden = true;
+    field.name = name;
+    page.appendChild(field);
+    return field;
   }
-}
+  var hostProject = hostField('project_name'), hostTitle = hostField('title');
 
-// ── Model Search ─────────────────────────────────────────────
-function tmLoadModels() {
-  // Page preload, focus and typing share one request while the worker starts.
-  if (tmModelsCache !== null || tmModelsLoading) return;
-  tmModelsLoading = true;
-  tmModelsLoadError = false;
-  document.getElementById("tm-model-search").setAttribute("aria-busy", "true");
-  if (document.getElementById("tm-model-dropdown").classList.contains("open")) tmFilterModels();
-  _tmFetch("/api/plugins/timm/models")
-    .then(function(response) {
-      if (!response.ok) throw new Error("Model list request failed (" + response.status + ")");
-      return response.json();
-    })
-    .then(function(data) {
-      if (!Array.isArray(data)) throw new Error("Invalid model list response");
-      tmModelsCache = data;
-      tmLog("Loaded " + tmModelsCache.length + " timm models");
-    })
-    .catch(function(e) {
-      tmModelsLoadError = true;
-      tmLog("Failed to load models: " + e);
-    })
-    .finally(function() {
-      tmModelsLoading = false;
-      var search = document.getElementById("tm-model-search");
-      if (search) search.removeAttribute("aria-busy");
-      var dd = document.getElementById("tm-model-dropdown");
-      // Show the latest query without reopening a picker the user has dismissed.
-      if (dd && dd.classList.contains("open")) tmFilterModels();
+  /* An empty Project means the train table's project, where the job puts the run. The host's copy names the project
+     on the job's card, and the host fills an empty one with the project the page was opened from, so the page gives
+     it the project the check named for each train table, also while the check asks again after an edit. */
+  var tableProjects = Object.create(null);
+  var lastVerdict = null;
+  function mirror() {
+    var table = urlOf(train);
+    var found = ((lastVerdict && lastVerdict.page) || {}).table_project;
+    if (found) tableProjects[table] = found;
+    hostProject.value = projectField.value.trim() || tableProjects[table] || '';
+  }
+
+  /* ── The mode: two buttons over the hidden select the runtime reads ── */
+  function drawMode() {
+    var mode = modeField.value;
+    Array.prototype.forEach.call(document.querySelectorAll('#timm-mode-buttons [data-mode]'), function(button) {
+      var on = button.getAttribute('data-mode') === mode;
+      button.classList.toggle('active', on);
+      button.setAttribute('aria-pressed', String(on));
     });
-}
-
-function tmOpenModelDropdown() {
-  if (tmModelsCache === null && !tmModelsLoadError) tmLoadModels();
-  tmFilterModels();
-}
-
-function _tmModelStatus(message, loading, retry) {
-  var dd = document.getElementById("tm-model-dropdown");
-  dd.innerHTML = "";
-  var row = document.createElement("div");
-  row.className = "tm-model-status";
-  row.setAttribute("role", "status");
-  if (loading) {
-    var spinner = document.createElement("span");
-    spinner.className = "tm-model-spinner";
-    spinner.setAttribute("aria-hidden", "true");
-    row.appendChild(spinner);
-  }
-  var text = document.createElement("span");
-  text.textContent = message;
-  row.appendChild(text);
-  if (retry) {
-    var button = document.createElement("button");
-    button.type = "button";
-    button.className = "btn btn-sm btn-secondary";
-    button.textContent = "Retry";
-    button.onclick = function(event) {
-      event.stopPropagation();
-      tmLoadModels();
-    };
-    row.appendChild(button);
-  }
-  dd.appendChild(row);
-  dd.classList.add("open");
-}
-
-function tmFilterModels() {
-  var dd = document.getElementById("tm-model-dropdown");
-  var query = document.getElementById("tm-model-search").value.trim().toLowerCase();
-
-  if (tmModelsCache === null) {
-    _tmModelStatus(tmModelsLoadError ? "Couldn’t load models." : "Loading models…",
-                   !tmModelsLoadError, tmModelsLoadError);
-    return;
+    var option = modeField.selectedOptions[0];
+    document.getElementById('timm-mode-help').textContent = option ? option.getAttribute('data-help') : '';
   }
 
-  var filtered = tmModelsCache;
-  if (query) {
-    filtered = tmModelsCache.filter(function(m) {
-      return m.name.toLowerCase().indexOf(query) !== -1 || m.family.toLowerCase().indexOf(query) !== -1;
+  Array.prototype.forEach.call(document.querySelectorAll('#timm-mode-buttons [data-mode]'), function(button) {
+    button.addEventListener('click', function() {
+      if (modeField.value === button.getAttribute('data-mode')) return;
+      modeField.value = button.getAttribute('data-mode');
+      fire(modeField);
     });
-  }
-  if (!filtered.length) {
-    _tmModelStatus(query && tmModelsCache.length ? "No models match your search." : "No models available.");
-    return;
-  }
+  });
+  modeField.addEventListener('change', drawMode);
 
-  // Limit display
-  var popular = filtered.filter(function(m) { return m.popular; });
-  var others = filtered.filter(function(m) { return !m.popular; });
-  var maxOthers = query ? 50 : 20;
-  if (others.length > maxOthers) others = others.slice(0, maxOthers);
+  /* ── Swap the two tables ── */
+  var SWAP_TITLE = swap.title;
 
-  dd.innerHTML = "";
-
-  if (popular.length > 0 && !query) {
-    var label = document.createElement("div");
-    label.className = "tm-model-family-label";
-    label.textContent = "POPULAR";
-    dd.appendChild(label);
-    popular.forEach(function(m) { dd.appendChild(_tmModelItem(m, true)); });
+  function gateSwap() {
+    var none = !urlOf(train) && !urlOf(val);
+    swap.disabled = none;
+    swap.title = none ? 'Nothing to swap: both table fields are empty.' : SWAP_TITLE;
   }
 
-  // Group others by family
-  var families = {};
-  (query ? filtered : others).forEach(function(m) {
-    if (!query && m.popular) return;
-    var f = m.family;
-    if (!families[f]) families[f] = [];
-    families[f].push(m);
+  swap.addEventListener('click', function() {
+    var first = train.value;
+    train.value = val.value;
+    val.value = first;
+    fire(train);
+    fire(val);
   });
 
-  Object.keys(families).sort().forEach(function(f) {
-    var label = document.createElement("div");
-    label.className = "tm-model-family-label";
-    label.textContent = f.toUpperCase();
-    dd.appendChild(label);
-    families[f].forEach(function(m) { dd.appendChild(_tmModelItem(m, false)); });
-  });
+  /* ── The model picker: timm's models, the popular ones first, then by family ── */
+  var dropdown = document.getElementById('timm-model-dropdown');
+  var modelInfo = document.getElementById('timm-model-info');
+  var IMGSZ_PLACEHOLDER = imgszField.placeholder;
+  var models = null, modelsLoading = false, modelsFailed = false, infoAsked = 0;
 
-  dd.classList.add("open");
-}
-
-function _tmModelItem(m, isPopular) {
-  var div = document.createElement("div");
-  var selected = document.getElementById("tm-model-search").value === m.name;
-  div.className = "tm-model-item" + (isPopular ? " tm-model-popular" : "") + (selected ? " tm-model-selected" : "");
-
-  var nameSpan = document.createElement("span");
-  nameSpan.className = "tm-model-name";
-  nameSpan.textContent = m.name;
-  div.appendChild(nameSpan);
-
-  // Meta info (image size, dataset)
-  var parts = [];
-  if (m.image_size) parts.push(m.image_size + "px");
-  if (m.dataset) parts.push(m.dataset);
-  if (parts.length > 0) {
-    var metaSpan = document.createElement("span");
-    metaSpan.className = "tm-model-meta";
-    metaSpan.textContent = parts.join(" · ");
-    div.appendChild(metaSpan);
+  function open(on) {
+    dropdown.classList.toggle('timm-open', on);
+    modelField.setAttribute('aria-expanded', String(on));
   }
 
-  // Tooltip with full details
-  var tip = m.name;
-  if (m.image_size) tip += "\nInput: " + m.image_size + "×" + m.image_size;
-  if (m.num_classes) tip += "\nClasses: " + m.num_classes;
-  if (m.dataset) tip += "\nPretrained: " + m.dataset;
-  tip += "\nFamily: " + m.family;
-  div.title = tip;
-
-  div.onclick = function() { tmSelectModel(m.name); };
-  return div;
-}
-
-function tmSelectModel(name) {
-  document.getElementById("tm-model-search").value = name;
-  document.getElementById("tm-model-dropdown").classList.remove("open");
-  tmGate();  // the name was set in code
-  return _tmShowModelInfo(name);
-}
-
-// A name typed rather than picked, as the field is left. The dropdown stays as it is: leaving the field to
-// click one of its models picks that model next.
-function tmOnModelTyped() {
-  _tmShowModelInfo(document.getElementById("tm-model-search").value.trim());
-}
-
-// The model's info line, and its input size as the Image Size.
-function _tmShowModelInfo(name) {
-  var asked = ++tmModelInfoAsked;
-  var line = document.getElementById("tm-model-info");
-  line.textContent = "";
-  if (!name) return Promise.resolve();
-  return _tmFetchJson("/api/plugins/timm/models/" + encodeURIComponent(name) + "/info")
-    .then(function(info) {
-      if (asked !== tmModelInfoAsked) return;
-      if (info.error) {
-        line.textContent = "Error: " + info.error;
-        return;
-      }
-      line.textContent =
-        info.num_params_m + "M params · " + info.image_size + "px · " + info.num_features + "d embeddings";
-      document.getElementById("tm-imgsz").value = info.image_size || 224;
-    })
-    .catch(function(e) {
-      if (asked === tmModelInfoAsked) line.textContent = "Error: " + e;
-    });
-}
-
-// Close dropdown on outside click
-document.addEventListener("click", function(e) {
-  var dd = document.getElementById("tm-model-dropdown");
-  var search = document.getElementById("tm-model-search");
-  if (dd && !dd.contains(e.target) && e.target !== search) {
-    dd.classList.remove("open");
-  }
-});
-
-// ── Presets: the form in and out ─────────────────────────────
-function tmDefaultFormData() {
-  return {
-    run_name: "", project_name: "", model_name: "", mode: "train", task_type: "",
-    train_table_url: "", val_table_url: "", use_latest: false, image_column: "", label_column: "",
-    params: JSON.parse(JSON.stringify(_tmInitialParams || {})),
-  };
-}
-
-// The tables the plugin was opened with: ?train=&val= from the DAG's Train link, or the action
-// button's tables. External inputs start an unsaved default setup; explicit preset picks restore the saved setup.
-function tmContextInputs() {
-  var ctx = (typeof PLUGIN_API !== "undefined" && PLUGIN_API.context) ? PLUGIN_API.context : {};
-  var urls = ctx.resourceUrls || [];
-  var q = new URLSearchParams(window.location.search);
-  var project = ctx.projectName || q.get("project") || "";
-  if (q.has("train") || q.has("val")) {
-    return { train_table_url: q.get("train") || "", val_table_url: q.get("val") || "", project_name: project };
-  }
-  if (urls.length) return { train_table_url: urls[0], val_table_url: urls[1] || "", project_name: project };
-  if (project) return {project_name: project};
-  return null;
-}
-
-// The name a new preset gets unless the person types one: "resnet50 classification · 2026-10-27".
-function tmAutoName(values) {
-  var d = new Date();
-  var dateStr = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
-  var model = (values.model_name || "timm").replace(/\..*$/, "");
-  return model + " " + (values.task_type || values.mode || "train") + " \u00b7 " + dateStr;
-}
-
-// What the list shows after a preset's name: "resnet50 · classification".
-function tmPresetSummary(values) {
-  return [values.model_name, values.task_type || values.mode];
-}
-
-function _tmShowDetected(task, imageCol, labelCol) {
-  var badge = document.getElementById("tm-task-badge");
-  badge.textContent = task ? task.replace(/_/g, " ") : "--";
-  badge.className = task ? "tm-task-badge-" + task : "plugin-task-badge";
-  document.getElementById("tm-task-detail").textContent = "";
-  document.getElementById("tm-image-col").textContent = imageCol || "--";
-  document.getElementById("tm-label-col").textContent = labelCol || "--";
-  document.getElementById("tm-num-classes").textContent = "";
-  document.getElementById("tm-class-names").textContent = "";
-}
-
-function _tmRestoreParams(params) {
-  var paramEls = document.querySelectorAll("[data-param-id]");
-  for (var i = 0; i < paramEls.length; i++) {
-    var el = paramEls[i];
-    var val = params[el.dataset.paramId];
-    if (val !== undefined) {
-      if (el.type === "checkbox") el.checked = val === true || val === "true";
-      else el.value = val;
-    }
-  }
-}
-
-// Fill the form from a preset's values. Resolves once the task is detected and the model's info
-// is in, so the preset bar compares the form only then.
-function tmApplyFormData(values, resolvedTable) {
-  ++_tmTableRead; clearTimeout(_tmDetectDebounce);
-  values = values || {};
-  var params = values.params || {};
-  document.getElementById("tm-run-name").value = values.run_name || "";
-  document.getElementById("tm-3lc-project").value = values.project_name || "";
-  document.getElementById("tm-train-url").value = values.train_table_url || "";
-  document.getElementById("tm-val-url").value = values.val_table_url || "";
-  document.getElementById("tm-use-latest").checked = !!values.use_latest;
-  document.getElementById("tm-pretrained-url").value = params.pretrained_model_url || "";
-  document.getElementById("tm-copy-model").checked = params.copy_model_to_run !== false;
-  tmDetectedTask = values.task_type || null;
-  tmDetectedImageCol = values.image_column || "";
-  tmDetectedLabelCol = values.label_column || "";
-  tmTaskError = "";
-  tmDetecting = !!document.getElementById("tm-train-url").value.trim();
-  _tmShowDetected(values.task_type || "", tmDetectedImageCol, tmDetectedLabelCol);
-  tmSetMode(values.mode || "train");
-  _tmEnforceTaskMode(values.task_type || "");
-  var model = values.model_name || "";
-  // The train table decides the task and the columns, and the 3LC project when none is set; the
-  // preset's own stand while the table cannot be read (Start then says so).
-  var detect = document.getElementById("tm-train-url").value.trim() ? tmDetectTask(resolvedTable) : Promise.resolve(false);
-  var read = _tmTableRead;
-  return detect.then(function() {
-    if (read !== _tmTableRead) return;
-    if (model) return tmSelectModel(model);
-    document.getElementById("tm-model-search").value = "";
-    return _tmShowModelInfo("");
-  }).then(function() {
-    if (read !== _tmTableRead) return;
-    // The model's info sets the image size; the preset's parameters come after, so they win.
-    _tmRestoreParams(params);
-    tmGate();
-  });
-}
-
-function tmInitPresets() {
-  _tmInitialParams = tmCollectFormData().params;
-  tmPresets = _tlcPluginPresets({
-    pluginId: "timm",
-    apiPath: "/api/plugins/timm/configs",
-    mount: "tm-presets",
-    formRoot: "tm-page",
-    collect: tmCollectFormData,
-    apply: tmApplyFormData,
-    defaults: tmDefaultFormData,
-    inputs: ["train_table_url", "val_table_url"],
-    contextInputs: tmContextInputs,
-    tableContext: {input: "train_table_url", project: "project_name", preserve: ["mode"]},
-    autoName: tmAutoName,
-    summary: tmPresetSummary,
-  });
-  return tmPresets.init();
-}
-
-function tmCollectFormData() {
-  var params = {};
-  var paramEls = document.querySelectorAll("[data-param-id]");
-  for (var i = 0; i < paramEls.length; i++) {
-    var el = paramEls[i];
-    params[el.dataset.paramId] = el.type === "checkbox" ? el.checked : el.value;
-  }
-
-  // Model fine-tuning and checkpoint params
-  var pretrainedUrl = document.getElementById("tm-pretrained-url").value.trim();
-  if (pretrainedUrl) params.pretrained_model_url = pretrainedUrl;
-  params.copy_model_to_run = document.getElementById("tm-copy-model").checked;
-
-  return {
-    run_name: document.getElementById("tm-run-name").value.trim(),
-    project_name: document.getElementById("tm-3lc-project").value.trim(),
-    model_name: document.getElementById("tm-model-search").value.trim(),
-    mode: tmCurrentMode,
-    task_type: tmDetectedTask || "",
-    train_table_url: document.getElementById("tm-train-url").value.trim(),
-    val_table_url: document.getElementById("tm-val-url").value.trim(),
-    use_latest: document.getElementById("tm-use-latest").checked,
-    image_column: tmDetectedImageCol,
-    label_column: tmDetectedLabelCol,
-    params: params,
-  };
-}
-
-// ── Task Detection ───────────────────────────────────────────
-var _tmDetectDebounce = null;
-
-var _tmTableRead = 0;
-function tmOnTrainTableChange() {
-  _tmTableRead++;
-  // Another table: its task and columns are unknown until detection answers, and the previous
-  // table's must not ride along in a run. Start waits for the answer, debounce included.
-  var url = document.getElementById("tm-train-url").value.trim();
-  tmDetectedTask = null;
-  tmDetectedImageCol = "";
-  tmDetectedLabelCol = "";
-  tmTaskError = "";
-  tmDetecting = !!url;
-  _tmShowDetected("", "", "");
-  if (url) document.getElementById("tm-task-badge").textContent = "detecting...";
-  tmGate();
-  clearTimeout(_tmDetectDebounce);
-  _tmDetectDebounce = setTimeout(tmDetectTask, 500);
-}
-
-// Detect the task and the columns from the train table; resolves true when it answered. Fills the
-// 3LC project when none is set. A table that cannot be read leaves the task and columns as they
-// are and sets tmTaskError.
-function tmDetectTask(resolvedTable) {
-  var read = ++_tmTableRead;
-    var url = document.getElementById("tm-train-url").value.trim();
-    tmTaskError = "";
-    if (!url) {
-      tmDetectedTask = null;
-      tmDetectedImageCol = "";
-      tmDetectedLabelCol = "";
-      tmDetecting = false;
-      _tmShowDetected("", "", "");
-      tmGate();
-      return Promise.resolve(false);
-    }
-    tmDetecting = true;
-    document.getElementById("tm-task-badge").textContent = "detecting...";
-    tmGate();
-    // An answer for a table no longer in the field is dropped: that field's own detection answers.
-    var current = function() { return read === _tmTableRead && document.getElementById("tm-train-url").value.trim() === url; };
-    var failed = function(error) {
-      tmDetecting = false;
-      tmTaskError = error;
-      _tmSetTaskBadge("error", error);
-      tmGate();
-      return false;
-    };
-
-    return (resolvedTable && resolvedTable.url === url ? Promise.resolve(resolvedTable.info)
-      : _tmPost("/api/plugins/timm/detect-task", { url: url }))
-      .then(function(data) {
-        if (!current()) return false;
-        if (!data || data.error || !data.task) {
-          return failed(String((data && (data.error || data.detail)) || "No task in the answer."));
-        }
-        var transition = tmPresets && tmPresets.tableResolved
-          ? tmPresets.tableResolved(url, data) : Promise.resolve(false);
-        return transition.then(function(handled) {
-          if (handled || !current()) return false;
-          tmDetecting = false;
-          tmDetectedTask = data.task;
-          tmDetectedImageCol = data.image_column || "";
-          tmDetectedLabelCol = data.label_column || "";
-
-          _tmSetTaskBadge(data.task, data.num_classes ? data.num_classes + " classes" : "");
-          document.getElementById("tm-image-col").textContent = data.image_column || "--";
-          document.getElementById("tm-label-col").textContent = data.label_column || "--";
-          document.getElementById("tm-num-classes").textContent = data.num_classes ? " (" + data.num_classes + " classes)" : "";
-
-          // Show class names
-          var classEl = document.getElementById("tm-class-names");
-          if (data.class_names && data.class_names.length > 0 && data.class_names.length <= 30) {
-            classEl.textContent = data.class_names.join(", ");
-          } else if (data.class_names && data.class_names.length > 30) {
-            classEl.textContent = data.class_names.slice(0, 30).join(", ") + " … +" + (data.class_names.length - 30) + " more";
-          } else {
-            classEl.textContent = "";
-          }
-
-          // Auto-set mode based on task: feature_extraction → collect only
-          _tmEnforceTaskMode(data.task);
-
-          if (data.project_name) {
-            var projEl = document.getElementById("tm-3lc-project");
-            if (!projEl.value.trim()) projEl.value = data.project_name;
-          }
-          tmGate();
-          return true;
-        });
+  function loadModels() {
+    // Page load, focus and typing share one request while the worker starts.
+    if (models !== null || modelsLoading) return;
+    modelsLoading = true;
+    modelsFailed = false;
+    modelField.setAttribute('aria-busy', 'true');
+    if (dropdown.classList.contains('timm-open')) filterModels();
+    API.authFetch('/api/plugins/timm/models', { timeout: MODELS_TIMEOUT_MS })
+      .then(function(response) { return response.ok ? response.json() : null; })
+      .then(function(listed) {
+        if (!Array.isArray(listed)) throw new Error('no model list');
+        models = listed;
       })
-      .catch(function(e) {
-        return current() ? failed(String(e)) : false;
+      .catch(function(error) {
+        modelsFailed = true;
+        console.warn('timm: the model list did not load', error);
+      })
+      .finally(function() {
+        modelsLoading = false;
+        modelField.removeAttribute('aria-busy');
+        // The latest query, without opening a picker the person has closed.
+        if (dropdown.classList.contains('timm-open')) filterModels();
       });
-}
+  }
 
-// ── Training ─────────────────────────────────────────────────
-function tmStartTraining() {
-  // Start is disabled while it cannot run; a stale state must not submit either.
-  if (_tmSubmitting || tmStartBlocker()) { tmGate(); return; }
-  var data = tmCollectFormData();
-  // Launch through the SDK's PluginJobs client. project_name attributes the job in the generic
-  // Queue & Progress panel — the host reads it from the run body only. Left blank, PluginJobs
-  // fills it from the launch context (the project page the plugin was opened from). /run is
-  // answered by the host itself (the job is queued, the worker is spawned later), so authFetch's
-  // default timeout is enough here — the generous _tmFetch timeout is for the worker-proxied
-  // routes only.
-  // The run body is self-contained: project_config rides inline, so a remote GPU worker needs no
-  // local config store (SDK guide, "Run-body conventions for remote workers"). The preset's id
-  // and name are set while the form is unchanged from it, so the job card can name it, and empty
-  // otherwise. A run never saves a preset.
-  var presetId = tmPresets ? tmPresets.presetId() : "";
-  var config = Object.assign({}, data, { id: presetId, name: tmPresets ? tmPresets.presetName() : "" });
-  // One run per press: Start stays disabled until the run request answers.
-  _tmSubmitting = true;
-  tmGate();
-  PluginJobs.start("timm", {
-    config_id: presetId,
-    project_name: (document.getElementById("tm-3lc-project").value || "").trim(),
-    project_config: config,
-  })
-    .then(function(trainResp) {
-      _tmSubmitting = false;
-      tmGate();
-      if (!trainResp || trainResp.error) {
-        tmLog("Error: " + ((trainResp && trainResp.error) || "failed to start job"));
-        return;
-      }
-      if (!trainResp.job_id) { tmLog(_tmNotStartedMessage(trainResp)); return; }
-      document.getElementById("tm-run-name").value = "";
-      if (tmPresets && typeof tmPresets.submitted === "function") tmPresets.submitted();
-      tmLog("timm job submitted: " + trainResp.job_id);
-      tmShowCurrentJob(trainResp.job_id, _tmJobLabel(config));
-      _tmTrackJob(trainResp.job_id);
-    })
-    .catch(function(e) {
-      // A run the job's check refuses is answered with its sentences, one per field, which the Hub hands on as
-      // the error's message.
-      _tmSubmitting = false;
-      tmGate();
-      tmLog("Not started: " + ((e && e.message) || e));
+  function modelStatus(message, loading, retry) {
+    dropdown.textContent = '';
+    var row = document.createElement('div');
+    row.className = 'timm-model-status';
+    row.setAttribute('role', 'status');
+    if (loading) {
+      var spinner = document.createElement('span');
+      spinner.className = 'timm-model-spinner';
+      spinner.setAttribute('aria-hidden', 'true');
+      row.appendChild(spinner);
+    }
+    var text = document.createElement('span');
+    text.textContent = message;
+    row.appendChild(text);
+    if (retry) {
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'btn btn-sm btn-secondary';
+      button.textContent = 'Retry';
+      button.addEventListener('click', function(event) {
+        event.stopPropagation();
+        loadModels();
+      });
+      row.appendChild(button);
+    }
+    dropdown.appendChild(row);
+    open(true);
+  }
+
+  function familyLabel(name) {
+    var label = document.createElement('div');
+    label.className = 'timm-model-family';
+    label.textContent = name;
+    return label;
+  }
+
+  function modelItem(model, popular) {
+    var item = document.createElement('div');
+    var selected = modelField.value === model.name;
+    item.className = 'timm-model-item' + (popular ? ' timm-model-popular' : '') + (selected ? ' timm-model-selected' : '');
+    item.setAttribute('role', 'option');
+    item.setAttribute('aria-selected', String(selected));
+    var name = document.createElement('span');
+    name.className = 'timm-model-name';
+    name.textContent = model.name;
+    item.appendChild(name);
+    var meta = [model.image_size ? model.image_size + 'px' : '', model.dataset || ''].filter(Boolean);
+    if (meta.length) {
+      var metaSpan = document.createElement('span');
+      metaSpan.className = 'timm-model-meta';
+      metaSpan.textContent = meta.join(' · ');
+      item.appendChild(metaSpan);
+    }
+    item.title = [model.name,
+      model.image_size ? 'Input: ' + model.image_size + '×' + model.image_size : '',
+      model.num_classes ? 'Classes: ' + model.num_classes : '',
+      model.dataset ? 'Pretrained: ' + model.dataset : '',
+      'Family: ' + model.family].filter(Boolean).join('\n');
+    item.addEventListener('click', function() { pickModel(model.name); });
+    return item;
+  }
+
+  function filterModels() {
+    var query = modelField.value.trim().toLowerCase();
+    if (models === null) {
+      modelStatus(modelsFailed ? 'Couldn’t load models.' : 'Loading models…', !modelsFailed, modelsFailed);
+      return;
+    }
+    var found = !query ? models : models.filter(function(model) {
+      return model.name.toLowerCase().indexOf(query) !== -1 || model.family.toLowerCase().indexOf(query) !== -1;
     });
-}
+    if (!found.length) {
+      modelStatus(query && models.length ? 'No models match your search.' : 'No models available.');
+      return;
+    }
+    dropdown.textContent = '';
+    // Without a query: the popular models, then up to 20 others by family; with one, up to 50 matches by family.
+    var popular = query ? [] : found.filter(function(model) { return model.popular; });
+    var others = found.filter(function(model) { return query || !model.popular; }).slice(0, query ? 50 : 20);
+    if (popular.length) {
+      dropdown.appendChild(familyLabel('Popular'));
+      popular.forEach(function(model) { dropdown.appendChild(modelItem(model, true)); });
+    }
+    var families = {};
+    others.forEach(function(model) { (families[model.family] = families[model.family] || []).push(model); });
+    Object.keys(families).sort().forEach(function(family) {
+      dropdown.appendChild(familyLabel(family));
+      families[family].forEach(function(model) { dropdown.appendChild(modelItem(model, false)); });
+    });
+    open(true);
+  }
 
-function tmStopCurrentJob() {
-  if (!_tmCurrentJobId) { console.warn("tmStopCurrentJob: no _tmCurrentJobId"); return; }
-  CancelJob.show(_tmCurrentJobId, {
+  function pickModel(name) {
+    modelField.value = name;
+    open(false);
+    fire(modelField);
+  }
+
+  // The model's size, parameters and embedding width under the field, and its size as Image Size's placeholder; a
+  // name timm doesn't know says nothing here: the check says why it can't start.
+  function showModelInfo() {
+    var name = modelField.value.trim(), asked = ++infoAsked;
+    modelInfo.textContent = '';
+    imgszField.placeholder = IMGSZ_PLACEHOLDER;
+    if (!name) return;
+    API.authFetch('/api/plugins/timm/models/' + encodeURIComponent(name) + '/info', { timeout: MODELS_TIMEOUT_MS })
+      .then(function(response) { return response.ok ? response.json() : null; })
+      .then(function(info) {
+        if (asked !== infoAsked || !info || info.error) return;
+        modelInfo.textContent = info.num_params_m + 'M parameters · ' + info.image_size + 'px · ' +
+          info.num_features + '-dimensional embeddings';
+        if (info.image_size) imgszField.placeholder = info.image_size + ", the model's own";
+      })
+      .catch(function(error) { console.warn('timm: the model’s details did not load', error); });
+  }
+
+  modelField.addEventListener('focus', function() {
+    loadModels();
+    filterModels();
+  });
+  modelField.addEventListener('input', function() { if (document.activeElement === modelField) filterModels(); });
+  modelField.addEventListener('change', showModelInfo);
+  modelField.addEventListener('keydown', function(event) { if (event.key === 'Escape') open(false); });
+  document.addEventListener('click', function(event) {
+    if (!dropdown.contains(event.target) && event.target !== modelField) open(false);
+  });
+
+  /* ── What the check found: the task and classes, the columns and rows, and the model ── */
+  var taskBadge = document.getElementById('timm-task');
+  var classesLine = document.getElementById('timm-classes');
+  var dataFacts = document.getElementById('timm-data-facts');
+  var modelFacts = document.getElementById('timm-model-facts');
+  var CLASSES_SHOWN = 12;
+
+  function classesText(names) {
+    if (!names || !names.length) return '';
+    var shown = names.slice(0, CLASSES_SHOWN).join(', ');
+    return names.length > CLASSES_SHOWN ? shown + ' and ' + (names.length - CLASSES_SHOWN) + ' more' : shown;
+  }
+
+  function rowsText(facts) {
+    var validation = facts['validation rows'];
+    var columns = 'Images: ' + facts['image column'] + ' · Labels: ' + facts['label column'];
+    var rows = plural(facts['train rows'], 'training row') + ', ' + (typeof validation === 'number'
+      ? plural(validation, 'validation row') : 'validating on the training table');
+    return columns + ' · ' + rows + '.';
+  }
+
+  // Drawn from what the check found: the form it accepted, or one it refused only for what a start needs (a model):
+  // it finds the tables without one. A form it refused otherwise draws nothing.
+  function drawCheck(verdict) {
+    lastVerdict = verdict;
+    mirror();
+    var facts = verdict && verdict.facts && Object.keys(verdict.facts).length ? verdict.facts : null;
+    taskBadge.hidden = !facts;
+    taskBadge.textContent = facts ? facts.task : '';
+    classesLine.textContent = facts ? classesText((verdict.page || {}).class_names) : '';
+    dataFacts.textContent = facts ? rowsText(facts) : '';
+    modelFacts.textContent = facts && facts.model ? 'Model: ' + facts.model + '.' : '';
+  }
+
+  page.addEventListener('input', function(event) {
+    mirror();
+    if (event.target === train || event.target === val) gateSwap();
+  });
+
+  /* ── Presets: the SDK's preset bar (SDK guide → Presets) over the form's named fields. A run never saves one. ── */
+  // The bar opens the form on its draft or the defaults once its list has loaded. A form that changed before then
+  // (the runtime giving a kept page its form back, or a person's first edit) stays as it is.
+  var opening = true, edited = false;
+  page.addEventListener('input', function() { if (opening) edited = true; }, true);
+
+  // What a preset leaves out: the preset itself, and the host's copies of the project and the title.
+  var NOT_SAVED = { config_id: true, project_name: true, title: true };
+
+  function presetValues() {
+    var values = API.state.values(), saved = {};
+    Object.keys(values).forEach(function(name) { if (!NOT_SAVED[name]) saved[name] = values[name]; });
+    return saved;
+  }
+
+  // Default settings: the model's defaults, as the form starts with them, without the tables it was opened for.
+  var DEFAULTS = presetValues();
+  DEFAULTS.train_table_url = DEFAULTS.val_table_url = '';
+
+  // A value into a field; whether it changed it. A value it doesn't take (an option gone) leaves it empty.
+  function put(field, value) {
+    if (field.type === 'checkbox') {
+      if (field.checked === (value === true)) return false;
+      field.checked = value === true;
+      return true;
+    }
+    var text = value == null ? '' : String(value);
+    if (String(field.value) === text) return false;
+    field.value = text;
+    return true;
+  }
+
+  function applyPreset(values) {
+    if (opening && edited) return;  // the form came back to a kept page, or was edited, before the bar opened it
+    var changed = Array.prototype.filter.call(page.querySelectorAll('[name]'), function(field) {
+      var name = field.getAttribute('name');
+      if (NOT_SAVED[name]) return false;
+      return put(field, name in values ? values[name] : DEFAULTS[name]);
+    });
+    changed.forEach(fire);
+  }
+
+  // The tables the page was opened for: a new setup with them, never a draft.
+  function launchedTables() {
+    var urls = API.context.resourceType === 'table' ? API.context.resourceUrls || [] : [];
+    return urls.length ? { train_table_url: urls[0], val_table_url: urls[1] || '' } : null;
+  }
+
+  // What the list shows after a preset's name: "resnet50.a1_in1k · Collect".
+  function presetSummary(values) {
+    return [values.model_name || '', values.mode === 'collect' ? 'Collect' : ''];
+  }
+
+  // The name a new preset gets unless the person types one: "resnet50.a1_in1k · 2026-12-14".
+  function presetName(values) {
+    var d = new Date();
+    var dateStr = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    return presetSummary(values).filter(Boolean).concat([dateStr]).join(' · ');
+  }
+
+  var presets = _tlcPluginPresets({
     pluginId: 'timm',
-    onDone: function(result) {
-      tmLog(result.deleted ? "Job stopped and run deleted." : "Job stopped.");
-    }
-  });
-}
-
-function tmSwapUrls() {
-  var t = document.getElementById("tm-train-url");
-  var v = document.getElementById("tm-val-url");
-  var tmp = t.value; t.value = v.value; v.value = tmp;
-  tmOnTrainTableChange();
-}
-
-// /run answers {status, provisioning} instead of a job while the plugin's
-// environment is still being built (or its last build failed), and {detail} when
-// the job's check refuses the run — say so, rather than tracking an undefined job id.
-function _tmNotStartedMessage(resp) {
-  if (resp.detail) return "Not started: " + resp.detail;
-  var prov = resp.provisioning || {};
-  var state = prov.state || resp.status || "unknown";
-  if (state === "failed") {
-    return "Plugin environment build failed" + (prov.error ? ": " + prov.error : "") +
-      " — see the Plugins page.";
-  }
-  if (state === "provisioning" || state === "unprovisioned") {
-    return "Plugin environment is still being set up (" + state + ") — try again in a moment.";
-  }
-  return "Job was not started (status: " + state + ").";
-}
-
-// Build a human label for the current-job panel from the submitted form data.
-function _tmJobLabel(data) {
-  var modeLabel = data.mode === "collect" ? "Collect" : "Train";
-  var name = (data.name || data.run_name || "Job").trim();
-  return name + " (" + (data.model_name || "timm") + " · " + modeLabel + ")";
-}
-
-// Reveal the current-job panel: Start and the epoch_progress / job_status socket handlers call it, and each of
-// those events carries data.job_id.
-function tmShowCurrentJob(jobId, label) {
-  if (jobId) { _tmCurrentJobId = jobId; }
-  var currentDiv = document.getElementById("tm-current-job");
-  var noCurrentDiv = document.getElementById("tm-no-current");
-  var firstReveal = currentDiv.style.display === "none" || currentDiv.style.display === "";
-  if (firstReveal) {
-    currentDiv.style.display = "block";
-    noCurrentDiv.style.display = "none";
-    var statusEl = document.getElementById("tm-current-status");
-    statusEl.textContent = "running";
-    statusEl.className = "tm-queue-status plugin-status-running";
-    document.getElementById("tm-stop-btn").style.display = "inline-block";
-  }
-  if (label) { document.getElementById("tm-current-label").textContent = label; }
-}
-
-// Mark the current-job panel terminal (completed / failed / cancelled) from the
-// generic job record: `run_url` drives the Open link, `error` the failure text.
-function tmFinishCurrentJob(status, job) {
-  job = job || {};
-  var statusEl = document.getElementById("tm-current-status");
-  statusEl.textContent = status;
-  statusEl.className = "tm-queue-status plugin-status-" + status;
-  document.getElementById("tm-stop-btn").style.display = "none";
-  var runLinkEl = document.getElementById("tm-current-run-link");
-  if (runLinkEl) {
-    var projectName = (document.getElementById("tm-3lc-project").value || "").trim();
-    var href = _tmOpenHref(job, projectName);
-    if (href) {
-      runLinkEl.href = href;
-      runLinkEl.style.display = "inline";
-    } else {
-      runLinkEl.style.display = "none";
-    }
-  }
-  var infoEl = document.getElementById("tm-current-info");
-  if (infoEl) {
-    var errText = status === "failed" ? (job.error || job.subtitle || "") : "";
-    infoEl.textContent = errText;
-    infoEl.style.color = errText ? "var(--danger-color)" : "";
-  }
-  _tmRenderLiveBanner(job.status ? job : { status: status });
-  _tmCurrentJobId = null;
-}
-
-// ── Metrics Rendering ────────────────────────────────────────
-function tmRenderMetrics(m) {
-  var container = document.getElementById("tm-current-metrics");
-  if (!container) return;
-  var skip = { phase: 1, batch: 1, total_batches: 1, batch_frac: 1 };
-  // Metrics that are percentages (append %)
-  var pctKeys = { val_acc: 1, train_acc: 1 };
-  // Preferred display order
-  var order = ["train_loss", "val_loss", "train_acc", "val_acc", "lr"];
-  var keys = order.filter(function(k) { return m[k] !== undefined; });
-  // Add any remaining keys not in the preferred order
-  Object.keys(m).forEach(function(k) {
-    if (!skip[k] && typeof m[k] === "number" && keys.indexOf(k) === -1) keys.push(k);
+    apiPath: '/api/plugins/timm/configs',
+    mount: 'timm-presets',
+    formRoot: 'timm-page',
+    collect: presetValues,
+    apply: applyPreset,
+    defaults: function() { return Object.assign({}, DEFAULTS); },
+    inputs: ['train_table_url', 'val_table_url'],
+    contextInputs: launchedTables,
+    autoName: presetName,
+    summary: presetSummary,
   });
 
-  var html = "";
-  keys.forEach(function(k) {
-    var v = m[k];
-    var val;
-    if (pctKeys[k]) {
-      val = v.toFixed(1) + "%";
-    } else if (k === "lr") {
-      val = v.toExponential(1);
-    } else if (v < 0.01 && v > 0) {
-      val = v.toExponential(2);
-    } else {
-      val = v < 1 ? v.toFixed(4) : v.toFixed(2);
-    }
-    html += '<div class="plugin-metric-card"><div class="plugin-metric-value">' + val + '</div>' +
-            '<div class="plugin-metric-label">' + _esc(k.replace(/_/g, " ")) + '</div></div>';
+  // The run names the preset the form is unchanged from, whose last use it records, and the job's title leads with
+  // that preset's name as the job's own title does once it runs: "<preset> · <the check's title>". Without a preset
+  // the title stays empty, and the runtime sends the check's. This runs before the runtime's own click, which starts
+  // the job with the form. The preset is cleared once the job has it: the check is asked without one, so its title
+  // never names a preset.
+  var configId = document.getElementById('timm-config-id');
+  page.querySelector('[data-start]').addEventListener('click', function() {
+    configId.value = presets.presetId();
+    var preset = presets.presetName();
+    var title = lastVerdict && lastVerdict.ok ? lastVerdict.title || '' : '';
+    hostTitle.value = preset ? [preset, title].filter(Boolean).join(' · ') : '';
+    setTimeout(function() { configId.value = ''; });
   });
-  container.innerHTML = html;
-}
-
-// ── Auto-save ───────────────────────────────────────────────
-// The SDK's preset bar owns the saved setups (SDK guide → Presets). The form's handlers call this
-// after a change, so the bar can compare the form; a run never saves a preset.
-function tmScheduleAutoSave() {
-  if (tmPresets) tmPresets.changed();
-}
-
-function _tmBindAutoSave() {
-  // Bind auto-save to all form inputs
-  var inputs = document.querySelectorAll("#tm-run-name, #tm-3lc-project, #tm-model-search, [data-param-id]");
-  for (var i = 0; i < inputs.length; i++) {
-    inputs[i].addEventListener("input", tmScheduleAutoSave);
-    inputs[i].addEventListener("change", tmScheduleAutoSave);
-  }
-  document.getElementById("tm-use-latest").addEventListener("change", tmScheduleAutoSave);
-}
-
-
-// ── Data Source Init ──────────────────────────────────────────
-// The SDK's shared data-source picker for the pretrained checkpoint: the rendered
-// text input has the id "tm-pretrained-url", which presets save and restore.
-(function() {
-  document.getElementById("tm-pretrained-ds").innerHTML = _tlcDataSourceHtml("tm-pretrained-url", {
-    placeholder: "Path to .pt checkpoint (leave empty for ImageNet pretrained)",
-    accept: "*.pt,*.pth",
-    mode: "file",
+  // Reset starts the page over, and the preset bar would open it on its draft again: Reset drops the draft first.
+  page.querySelector('.plugin-page-heading').addEventListener('click', function(event) {
+    if (event.target.closest('.plugin-page-reset')) presets.submitted();
   });
-  _tlcBindDataSource("tm-pretrained-url", TM_COMPUTE_URL, "timm", { accept: "*.pt,*.pth", mode: "file" });
-})();
 
-// ── Init ─────────────────────────────────────────────────────
-(function() {
-  // Start and Swap follow every edit; what the page sets in code calls tmGate itself.
-  document.getElementById("tm-page").addEventListener("input", tmGate);
-  document.getElementById("tm-page").addEventListener("change", tmGate);
-  tmGate();
-  tmInitSocket();
-  _tmSeedFromHost();
-  tmLoadModels();
-  _tmBindAutoSave();
-
-  // Start fresh for external inputs, or resume a draft when opened without them.
-  tmInitPresets();
+  /* ── Init ── */
+  drawMode();
+  gateSwap();
+  mirror();
+  loadModels();
+  showModelInfo();
+  presets.init().finally(function() { opening = false; });
+  API.state.check(drawCheck);
 })();
 </script>

@@ -13,19 +13,14 @@ import pytest
 
 pytest.importorskip("tlc_plugin_sdk.request")
 
-from conftest import PAGE_PARAMS, PLUGIN_DIR, TRAIN, Trainer
+from conftest import PLUGIN_DIR, TRAIN, Trainer, page_body
 from tlc_plugin_sdk.harness import PluginHarness
 
 # Another plugin's preset beside timm's store, which an id with "../" would name.
 FOREIGN = "../huggingface/abc"
 FOREIGN_FILE = {"id": "abc", "name": "Theirs", "model_name": "bert", "train_table_url": TRAIN, "token": "secret"}
-FORM: dict[str, Any] = {
-    "name": "Mine",
-    "model_name": "resnet18",
-    "mode": "train",
-    "train_table_url": TRAIN,
-    "params": {**PAGE_PARAMS, "epochs": "1"},
-}
+# What the preset bar posts: the preset's name and times, and the form's values.
+FORM: dict[str, Any] = {"name": "Mine", "created": "", "last_run": None, "model_name": "resnet18", "epochs": 1}
 
 
 @pytest.fixture
@@ -61,8 +56,8 @@ def test_a_job_refuses_a_preset_id_outside_the_store(harness: PluginHarness, tra
     events = harness.run_job({"config_id": FOREIGN, "project_name": "Pets"})
     assert refused in events[-1]["message"]
 
-    # Stamping its last run would read the other plugin's file and save what of it fits as a preset of timm's.
-    events = harness.run_job({"config_id": FOREIGN, "project_config": {**FORM, "id": FOREIGN}})
+    # Stamping its last run would write the other plugin's file.
+    events = harness.run_job(page_body(config_id=FOREIGN))
     assert events[-1] == {"event": "error", "message": refused, "job_id": "job-1"}
     assert trainer.calls == []
     assert harness.get("/configs").json() == []

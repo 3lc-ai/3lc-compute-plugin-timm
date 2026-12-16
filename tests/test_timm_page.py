@@ -7,6 +7,7 @@ job's title, and its presets, kept form and launched tables fill the form."""
 from __future__ import annotations
 
 import json
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -17,7 +18,7 @@ from tlc_plugin_sdk.harness import PluginHarness, request_page_problems
 from tlc_plugin_sdk.page_harness import PluginPage, open_page
 from tlc_plugin_sdk.request import validate_request
 
-from tlc_plugin_timm import routes
+from tlc_plugin_timm import model_registry, routes
 from tlc_plugin_timm.request import TimmRequest
 
 START = "Start timm"
@@ -325,16 +326,21 @@ def test_the_model_field_suggests_popular_models_first_and_says_the_picked_model
 def test_a_model_list_that_did_not_load_says_so_and_the_field_asks_again(
     harness: PluginHarness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The route lists timm's models as it does on a worker; timm's listing fails twice.
     asked: list[str] = []
 
-    def list_models() -> list[dict[str, Any]]:
+    def list_models(*, pretrained: bool) -> list[str]:
         asked.append("models")
         if len(asked) < 3:
-            message = "timm is not installed yet"
+            message = "the hub cache could not be read"
             raise RuntimeError(message)
-        return MODELS
+        return [model["name"] for model in MODELS]
 
-    monkeypatch.setattr(routes, "list_models", list_models)
+    timm = sys.modules["timm"]
+    monkeypatch.setattr(timm, "list_models", list_models, raising=False)
+    monkeypatch.setattr(timm, "get_pretrained_cfg", lambda name: None, raising=False)
+    monkeypatch.setattr(model_registry, "_models_cache", None)
+    monkeypatch.setattr(routes, "list_models", model_registry.list_models)
     with open_page(harness) as page:
         page.frame.wait_for_function(FAILED)
         assert page.frame.evaluate(LISTED), "the list stops saying Loading…"

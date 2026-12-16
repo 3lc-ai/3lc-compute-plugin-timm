@@ -5,10 +5,13 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
+from conftest import PLUGIN_DIR
+from tlc_plugin_sdk.harness import PluginHarness
 
 from tlc_plugin_timm import model_registry
 
@@ -43,7 +46,8 @@ def timm(monkeypatch: pytest.MonkeyPatch) -> FakeTimm:
 
 
 def test_a_failed_listing_is_asked_again(timm: FakeTimm) -> None:
-    assert model_registry.list_models() == []
+    with pytest.raises(RuntimeError, match="the hub cache could not be read"):
+        model_registry.list_models()
 
     # Once timm can list, the picker gets the models without a restart; the list is then kept.
     timm.failing = False
@@ -68,6 +72,15 @@ def test_a_failed_listing_is_asked_again(timm: FakeTimm) -> None:
     ]
     assert model_registry.list_models() is models
     assert timm.calls == 2
+
+
+def test_models_answers_an_error_while_timm_cant_list_them(timm: FakeTimm, tmp_path: Path) -> None:
+    # The page says the list didn't load, where an empty list would read as timm having no models, and asks again.
+    with PluginHarness.from_manifest(PLUGIN_DIR, config_root=tmp_path) as harness:
+        assert harness.get("/models").status_code == 500
+        timm.failing = False
+        listed = harness.get("/models")
+        assert [model["name"] for model in listed.json()] == ["convnext_atto.d2_in1k", "resnet50.a1_in1k"]
 
 
 def test_a_model_timm_cant_build_is_said_without_timm_s_words(timm: FakeTimm) -> None:

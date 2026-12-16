@@ -79,6 +79,10 @@ def list_models() -> list[dict[str, Any]]:
         List of dicts with name, family and popular fields, and image_size, num_classes and dataset where the
         model's pretrained config gives them.
 
+    Raises:
+        Exception: What timm raises when it isn't installed or can't list its models, so that ``GET /models``
+            answers an error and the page says the list didn't load; the next call asks timm again.
+
     """
     global _models_cache
 
@@ -89,12 +93,9 @@ def list_models() -> list[dict[str, Any]]:
         import timm
 
         names = timm.list_models(pretrained=True)
-    except ImportError:
-        logger.warning("timm not installed — model list will be empty")
-        return []
     except Exception:
-        logger.exception("Failed to list timm models")
-        return []
+        logger.warning("timm can't list its models", exc_info=True)
+        raise
 
     popular_set = set(_POPULAR_PREFIXES)
     models: list[dict[str, Any]] = []

@@ -48,6 +48,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its placeholder shows once the model's details are in; a preset's Image Size stays when it is picked.
 - **Opened from a table**, the page starts a new setup on it: the first table trains, a second validates.
 - **An empty 3LC Project is the training table's**, as the job card says.
+- **The Browse panel under Pretrained Model URL is the SDK's file chooser:** a Location line, a path bar
+  that follows the browsing, a click that opens a folder or picks the file, the keyboard; and a
+  double-click in the empty field opens it.
 
 #### Presets
 
@@ -74,6 +77,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   run request: Start waits until it answers, and a start Compute refuses anyway is said in a toast.
 - **The Training table and Model are marked required** in the Hub's style: a red * on the label, and a
   red wash while the field is empty.
+- **Swap ⇅ is disabled while both table fields are empty**, and says so in its tooltip.
 
 #### Starting a job
 
@@ -105,9 +109,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `collection_epoch_interval`, `image_embeddings_keep_full`, `project` and `run`; the page's fields have
   them too. A preset 0.2.6 saved keeps its own names, and the page reads both.
 
+#### Data movement
+
+- **The manifest declares the data a run reads.** `[runtime] data_inputs` names the train and val
+  table URLs and the pretrained checkpoint in the run body, so a Hub that plans data movement asks
+  where that data is for the chosen machine (this computer or a GPU node) before the run starts.
+- **The "Read this data from somewhere else for this run" card.** It checked only the host's disk
+  and saved an alias override with the config, which then applied to every later run of that config.
+  The Hub's run dialog now asks where a table's data is when the target cannot find it, and the SDK
+  worker applies the answer around the job. An override saved with an older config is ignored.
+
 #### Other changes
 - Require 3lc `>=3.5.0.dev0,<4.0.0` and plugin SDK `>=0.9.0.dev0,<0.10.0`, resolved from the `staging`
   index; the release job writes the release floors.
+- CI runs on pull requests into, and pushes to, `config-service-poc` as well as `main`.
+- Resolve the plugin SDK from the explicit `staging` index declared in `pyproject.toml`; developers and CI
+  need only `UV_INDEX_STAGING_USERNAME` / `UV_INDEX_STAGING_PASSWORD`.
+- Stamp and validate package and manifest versions together before publication.
+- Manual builds publish only to private CloudRepo when explicitly requested.
+- Runs are created under the project root the job carries (`ctx.project_root_url`), not the worker's
+  configured root.
 
 ### Removed
 
@@ -159,39 +180,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A run no longer reads a table by another table's columns.** The page sent the task and columns it had
   detected for the table chosen before, until detection answered for the new one, and for good when it
   failed. The job now finds them in the table it runs on.
-
-## [Unreleased]
-
-### Changed
-
-#### The page
-
-- **The Browse panel under Pretrained Model URL is the SDK's file chooser:** a Location line, a path bar
-  that follows the browsing, a click that opens a folder or picks the file, the keyboard; and a
-  double-click in the empty field opens it.
-
-#### Actions that cannot run yet
-
-- **Swap ⇅ is disabled while both table fields are empty**, and says so in its tooltip.
-
-#### Data movement
-
-- **The manifest declares the data a run reads.** `[runtime] data_inputs` names the train and val
-  table URLs and the pretrained checkpoint in the run body, so a Hub that plans data movement asks
-  where that data is for the chosen machine (this computer or a GPU node) before the run starts.
-- **The "Read this data from somewhere else for this run" card.** It checked only the host's disk
-  and saved an alias override with the config, which then applied to every later run of that config.
-  The Hub's run dialog now asks where a table's data is when the target cannot find it, and the SDK
-  worker applies the answer around the job. An override saved with an older config is ignored.
-
-#### Other changes
-- CI runs on pull requests into, and pushes to, `config-service-poc` as well as `main`.
-- Resolve the plugin SDK from the explicit `staging` index declared in `pyproject.toml`; developers and CI
-  need only `UV_INDEX_STAGING_USERNAME` / `UV_INDEX_STAGING_PASSWORD`.
-- Stamp and validate package and manifest versions together before publication.
-- Manual builds publish only to private CloudRepo when explicitly requested.
-- Runs are created under the project root the job carries (`ctx.project_root_url`), not the worker's
-  configured root.
 
 ## [0.2.6] - 2026-09-11
 

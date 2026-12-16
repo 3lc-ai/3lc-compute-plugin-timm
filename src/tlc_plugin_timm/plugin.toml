@@ -4,10 +4,14 @@
 id = "timm"
 name = "timm"
 description = "Fine-tune any of 1,000+ pretrained image classifiers from timm (PyTorch Image Models) with per-sample metrics and embedding collection."
-version = "0.2.8"
-min_service_version = "1.2.0"
-# <tlc-table-field> (the table fields) is defined by the Hub from 1.2.0 on.
-min_frontend_version = "1.2.0"
+version = "0.3.0"
+# The page's check (`PLUGIN_API.state.check`), its start button (`data-start`), its fields per mode
+# (`data-mode-field`), the checkpoint's chooser (`data-source`), the launched tables in its table fields and its job
+# list's following of the plugin's jobs (`PluginJobs.watch`) are the runtime's, all from the runtime of plugin SDK 0.9
+# that Compute 1.4 serves; Compute 1.4 asks the check before it queues a run, and keeps the summary a job reports.
+min_service_version = "1.4.0"
+# <tlc-table-field> (the table fields) and <tlc-job-list> (the page's jobs) are defined by the Hub from 1.3.0 on.
+min_frontend_version = "1.3.0"
 icon = "◆"
 # timm lives at Hugging Face, and has no mark of its own, so it carries theirs — the same one
 # colour drawing the Hugging Face plugin uses, with the name beside it telling the two apart.
@@ -24,6 +28,10 @@ action_param_names = ["train", "val"]
 quick_action = true
 quick_action_label = "Train with timm"
 quick_action_description = "Fine-tune a timm image classifier on your data with embeddings"
+# A Hub that keeps pages hides this one while the person is elsewhere and shows it again as it was: the chosen
+# tables, the model and the settings (keep); its jobs are the job list's. A Compute Service or Hub that doesn't
+# know the name leaves it out, and the page opens fresh each time.
+capabilities = ["keep"]
 
 [runtime]
 isolation = "venv"
@@ -33,11 +41,11 @@ entrypoint = "tlc_plugin_timm:TimmPlugin"
 provision_extra = "timm"
 requires_gpu = true
 training = true
-# Dotted keys into the run body naming the data a run reads, so the Hub can ask where that data
-# is for the chosen machine before the run starts. The tables bring their own aliases; the
-# pretrained checkpoint is a file or URL the host may rewrite to a copy for this run only.
-data_inputs = [
-    "project_config.train_table_url",
-    "project_config.val_table_url",
-    "project_config.params.pretrained_model_url",
-]
+# Keys of the run body naming the data a run reads, so the Hub can ask where that data is for the
+# chosen machine before the run starts. The tables bring their own aliases; the pretrained
+# checkpoint is a file or URL the host may rewrite to a copy for this run only.
+data_inputs = ["train_table_url", "val_table_url", "pretrained_model_url"]
+
+[mcp]
+# Written from TimmRequest by `python -m tlc_plugin_sdk.mcp src/tlc_plugin_timm`; a test keeps it current.
+tools = "mcp-tools.json"

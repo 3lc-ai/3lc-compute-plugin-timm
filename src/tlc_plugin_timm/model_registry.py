@@ -9,7 +9,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-# Cached model list (populated on first call)
+# The model list, kept once timm has listed it; a failed listing is asked again on the next call.
 _models_cache: list[dict[str, Any]] | None = None
 
 # Popular model prefixes — matched against model name before the '.' dataset suffix.
@@ -72,11 +72,16 @@ def _extract_family(name: str) -> str:
     return parts[0] if parts else name
 
 
-def list_models(pretrained_only: bool = True) -> list[dict[str, Any]]:
-    """List available timm models, grouped by family.
+def list_models() -> list[dict[str, Any]]:
+    """List the timm models that have pretrained weights.
 
     Returns:
-        List of dicts with name, family, popular, pretrained fields.
+        List of dicts with name, family and popular fields, and image_size, num_classes and dataset where the
+        model's pretrained config gives them.
+
+    Raises:
+        Exception: What timm raises when it isn't installed or can't list its models, so that ``GET /models``
+            answers an error and the page says the list didn't load; the next call asks timm again.
 
     """
     global _models_cache
@@ -87,15 +92,10 @@ def list_models(pretrained_only: bool = True) -> list[dict[str, Any]]:
     try:
         import timm
 
-        names = timm.list_models(pretrained=pretrained_only)
-    except ImportError:
-        logger.warning("timm not installed — model list will be empty")
-        _models_cache = []
-        return _models_cache
+        names = timm.list_models(pretrained=True)
     except Exception:
-        logger.exception("Failed to list timm models")
-        _models_cache = []
-        return _models_cache
+        logger.warning("timm can't list its models", exc_info=True)
+        raise
 
     popular_set = set(_POPULAR_PREFIXES)
     models: list[dict[str, Any]] = []
@@ -106,7 +106,6 @@ def list_models(pretrained_only: bool = True) -> list[dict[str, Any]]:
             "name": name,
             "family": _extract_family(name),
             "popular": base in popular_set,
-            "pretrained": True,
         }
 
         # Enrich with pretrained config metadata (fast dict lookup, no model instantiation)
@@ -167,5 +166,6 @@ def get_model_info(model_name: str) -> dict[str, Any]:
             "mean": list(cfg.get("mean", (0.485, 0.456, 0.406))),
             "std": list(cfg.get("std", (0.229, 0.224, 0.225))),
         }
-    except Exception as e:
-        return {"name": model_name, "error": str(e)}
+    except Exception:
+        logger.info("Could not build the timm model %s to describe it", model_name, exc_info=True)
+        return {"name": model_name, "error": "timm can't build a model of this name"}

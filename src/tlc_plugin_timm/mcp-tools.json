@@ -1,0 +1,390 @@
+{
+  "tools": [
+    {
+      "name": "train_timm",
+      "title": "Train or collect with a timm image classifier",
+      "description": "Train a timm image classifier on a 3LC table, or collect 3LC metrics with one without training.\n\nModes: train fine-tunes model_name, from timm's pretrained weights or the checkpoint pretrained_model_url names, on train_table_url for epochs passes, validating on val_table_url after each (without one it validates on the training table), then collects per-sample predictions, losses and image embeddings with the best epoch's model into a new 3LC run, which keeps that model; collect runs the model once over the tables and collects the same metrics into a new run. The tables need an image column, and training a label column of classes. Training takes a GPU and can take hours. The job reports the run as `run` as soon as it exists, with the best validation accuracy and the last losses once training has ended.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "train_table_url": {
+            "description": "The 3LC table to train on, or to collect metrics on: images, and to train, classes",
+            "minLength": 1,
+            "type": "string"
+          },
+          "val_table_url": {
+            "default": "",
+            "description": "A 3LC table with the training table's columns, to validate on after each epoch and to collect metrics on as well; empty: validate on the training table",
+            "type": "string"
+          },
+          "use_latest": {
+            "default": false,
+            "description": "Use each table's latest revision when the job starts, instead of the revision given",
+            "type": "boolean"
+          },
+          "mode": {
+            "default": "train",
+            "description": "What to do; see the modes above",
+            "enum": [
+              "train",
+              "collect"
+            ],
+            "type": "string"
+          },
+          "model_name": {
+            "default": "",
+            "description": "The timm model by timm's name (resnet50, vit_small_patch16_224.augreg_in21k), or a model on the Hugging Face Hub (hf-hub:timm/resnet50.a1_in1k)",
+            "start_only": "Name a timm model: pick one from the list, or name a Hugging Face Hub model (hf-hub:…)",
+            "type": "string"
+          },
+          "pretrained_model_url": {
+            "default": "",
+            "description": "A checkpoint of model_name (.pt or .pth) to start from instead of timm's pretrained weights: a path on the machine the job runs on, or a URL 3LC reads there (s3://, gs://, abfs://)",
+            "type": "string"
+          },
+          "batch": {
+            "default": 32,
+            "description": "Images per batch",
+            "maximum": 512,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "workers": {
+            "default": 8,
+            "description": "Data loader processes; 0 loads in the job's own process",
+            "maximum": 32,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "imgsz": {
+            "anyOf": [
+              {
+                "maximum": 1024,
+                "minimum": 32,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The size in pixels images are scaled to; empty: the model's own input size, the only one a model of a fixed input size (a ViT) takes"
+          },
+          "image_embeddings_dim": {
+            "default": 2,
+            "description": "The dimensions of each image's embedding to collect: 0 collects none",
+            "enum": [
+              0,
+              2,
+              3
+            ],
+            "type": "integer"
+          },
+          "image_embeddings_reducer": {
+            "default": "umap",
+            "description": "How image embeddings are reduced to those dimensions",
+            "enum": [
+              "umap",
+              "pacmap"
+            ],
+            "type": "string"
+          },
+          "image_embeddings_keep_full": {
+            "default": false,
+            "description": "Collect each image's unreduced embedding too",
+            "type": "boolean"
+          },
+          "collect_loss": {
+            "default": true,
+            "description": "Collect each sample's loss",
+            "type": "boolean"
+          },
+          "collection_val_only": {
+            "default": false,
+            "description": "Collect metrics on the validation table only",
+            "type": "boolean"
+          },
+          "epochs": {
+            "default": 20,
+            "description": "How many passes over the training table. Only when mode is train.",
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer",
+            "when": {
+              "mode": [
+                "train"
+              ]
+            }
+          },
+          "lr0": {
+            "default": 0.001,
+            "description": "The learning rate after warmup. Only when mode is train.",
+            "maximum": 1.0,
+            "minimum": 1e-05,
+            "type": "number",
+            "when": {
+              "mode": [
+                "train"
+              ]
+            }
+          },
+          "weight_decay": {
+            "default": 0.0001,
+            "description": "The optimizer's weight decay. Only when mode is train.",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "type": "number",
+            "when": {
+              "mode": [
+                "train"
+              ]
+            }
+          },
+          "optimizer": {
+            "default": "adamw",
+            "description": "The optimizer. Only when mode is train.",
+            "enum": [
+              "adamw",
+              "adam",
+              "sgd",
+              "lamb"
+            ],
+            "type": "string",
+            "when": {
+              "mode": [
+                "train"
+              ]
+            }
+          },
+          "scheduler": {
+            "default": "cosine",
+            "description": "How the learning rate falls after warmup: along a cosine to zero, to a tenth after each third of the epochs (step), or to a tenth once the validation loss stops falling (plateau). Only when mode is train.",
+            "enum": [
+              "cosine",
+              "step",
+              "plateau"
+            ],
+            "type": "string",
+            "when": {
+              "mode": [
+                "train"
+              ]
+            }
+          },
+          "warmup_epochs": {
+            "default": 3,
+            "description": "The epochs over which the learning rate rises from a tenth of lr0 to lr0. Only when mode is train.",
+            "maximum": 50,
+            "minimum": 0,
+            "type": "integer",
+            "when": {
+              "mode": [
+                "train"
+              ]
+            }
+          },
+          "auto_augment": {
+            "default": "rand-m9-mstd0.5",
+            "description": "The automatic augmentation of training images: RandAugment of magnitude 9 or 15, TrivialAugment, or empty for none. Only when mode is train.",
+            "enum": [
+              "",
+              "rand-m9-mstd0.5",
+              "rand-m15-mstd0.5",
+              "trivialaugment"
+            ],
+            "type": "string",
+            "when": {
+              "mode": [
+                "train"
+              ]
+            }
+          },
+          "erasing": {
+            "default": 0.0,
+            "description": "The probability of erasing a random rectangle of each training image. Only when mode is train.",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "type": "number",
+            "when": {
+              "mode": [
+                "train"
+              ]
+            }
+          },
+          "mixup_alpha": {
+            "default": 0.0,
+            "description": "MixUp's strength; 0 mixes no images. Only when mode is train.",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "type": "number",
+            "when": {
+              "mode": [
+                "train"
+              ]
+            }
+          },
+          "cutmix_alpha": {
+            "default": 0.0,
+            "description": "CutMix's strength; 0 cuts no images. Only when mode is train.",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "type": "number",
+            "when": {
+              "mode": [
+                "train"
+              ]
+            }
+          },
+          "hflip": {
+            "default": true,
+            "description": "Flip training images left to right at random. Only when mode is train.",
+            "type": "boolean",
+            "when": {
+              "mode": [
+                "train"
+              ]
+            }
+          },
+          "color_jitter": {
+            "default": true,
+            "description": "Vary training images' brightness, contrast and saturation at random; not with TrivialAugment. Only when mode is train.",
+            "type": "boolean",
+            "when": {
+              "mode": [
+                "train"
+              ]
+            }
+          },
+          "sampling_weights": {
+            "default": false,
+            "description": "Sample the training table's rows by their sample weights. Only when mode is train.",
+            "type": "boolean",
+            "when": {
+              "mode": [
+                "train"
+              ]
+            }
+          },
+          "exclude_zero_weight_training": {
+            "default": false,
+            "description": "Leave rows of sample weight 0 out of training. Only when mode is train.",
+            "type": "boolean",
+            "when": {
+              "mode": [
+                "train"
+              ]
+            }
+          },
+          "collection_disable": {
+            "default": false,
+            "description": "Collect no per-sample metrics; the run still keeps each epoch's metrics and the best model. Only when mode is train.",
+            "type": "boolean",
+            "when": {
+              "mode": [
+                "train"
+              ]
+            }
+          },
+          "collection_epoch_start": {
+            "anyOf": [
+              {
+                "maximum": 1000,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The first epoch after which metrics are collected while training as well; empty: only once training has ended, with the best epoch's model. Only when mode is train.",
+            "when": {
+              "mode": [
+                "train"
+              ]
+            }
+          },
+          "collection_epoch_interval": {
+            "default": 1,
+            "description": "Collect metrics every this many epochs from collection_epoch_start. Only when mode is train.",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer",
+            "when": {
+              "mode": [
+                "train"
+              ]
+            }
+          },
+          "copy_model_to_run": {
+            "default": true,
+            "description": "Copy the best epoch's model into the run's folder (best_model.pt). Only when mode is train.",
+            "type": "boolean",
+            "when": {
+              "mode": [
+                "train"
+              ]
+            }
+          },
+          "project": {
+            "default": "",
+            "description": "The 3LC project the run goes into; empty: the train table's project",
+            "type": "string"
+          },
+          "run": {
+            "default": "",
+            "description": "The run's name; empty: a new name",
+            "type": "string"
+          },
+          "config_id": {
+            "default": "",
+            "description": "The saved preset the page's form came from, whose last use the run records; leave it empty",
+            "type": "string"
+          }
+        },
+        "required": [
+          "train_table_url",
+          "model_name"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "kind": "job"
+      },
+      "jobOutputs": {
+        "run": {
+          "description": "The 3LC run a timm job made.",
+          "properties": {
+            "url": {
+              "description": "The run's URL",
+              "type": "string"
+            },
+            "name": {
+              "description": "The run's name",
+              "type": "string"
+            },
+            "metrics": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ]
+              },
+              "description": "Once training has ended: the best validation accuracy in percent (best_val_acc), its epoch (best_epoch), and the last epoch's training and validation losses (train_loss, val_loss)",
+              "type": "object"
+            }
+          },
+          "required": [
+            "url",
+            "name"
+          ],
+          "type": "object"
+        }
+      }
+    }
+  ]
+}

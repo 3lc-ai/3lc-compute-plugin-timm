@@ -7,16 +7,15 @@ from __future__ import annotations
 import tomllib
 from pathlib import Path
 
+from tlc_plugin_timm.request import TimmRequest
+
 PACKAGE = Path(__file__).resolve().parents[1] / "src" / "tlc_plugin_timm"
 
 
-def test_manifest_declares_the_run_body_data_inputs() -> None:
+def test_the_manifests_run_body_keys_are_the_requests_fields() -> None:
     runtime = tomllib.loads((PACKAGE / "plugin.toml").read_text(encoding="utf-8"))["runtime"]
-    assert runtime["data_inputs"] == [
-        "project_config.train_table_url",
-        "project_config.val_table_url",
-        "project_config.params.pretrained_model_url",
-    ]
+    assert runtime["data_inputs"] == ["train_table_url", "val_table_url", "pretrained_model_url"]
+    assert all(TimmRequest.model_fields[key].annotation is str for key in runtime["data_inputs"])
     assert "data_outputs" not in runtime
 
 

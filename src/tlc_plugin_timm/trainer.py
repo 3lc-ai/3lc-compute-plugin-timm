@@ -1,40 +1,37 @@
 # Copyright 2026 3LC Inc.
 # SPDX-License-Identifier: Apache-2.0
-"""timm training and collection logic — PyTorch training loop with 3LC integration."""
+"""timm training and collection: a PyTorch training loop on a plan's tables, writing to a 3LC run."""
 
 from __future__ import annotations
 
+import copy
 import gc
+import io
 import logging
-import traceback
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F  # noqa: N812  (PyTorch's conventional alias)
+from tlc_plugin_sdk.job_context import JobFailed
 from tlc_plugin_sdk.shared.url_utils import normalize_url
 from torch.utils.data import DataLoader, Dataset
 
+if TYPE_CHECKING:
+    from tlc_plugin_timm.plan import Outcome, Plan
+
 logger = logging.getLogger(__name__)
 
-
-def _to_bool(val: Any) -> bool:
-    """Convert param value to bool (handles string 'true'/'false' from form)."""
-    if isinstance(val, bool):
-        return val
-    return str(val).lower() in ("true", "1", "yes")
-
-
-def _parse_int(val: Any, *, default: int = 0) -> int:
-    """Parse ``val`` to int, returning ``default`` for empty or invalid input."""
-    try:
-        text = str(val).strip()
-        return int(text) if text else default
-    except (TypeError, ValueError):
-        return default
+# The warmup ramps the learning rate linearly from this fraction of it to the full rate.
+WARMUP_START_FACTOR = 0.1
+# Scheduler "Plateau" multiplies the rate by this factor once the validation loss has not fallen for this many
+# epochs (ReduceLROnPlateau's defaults, which timm's plateau scheduler shares).
+PLATEAU_FACTOR = 0.1
+PLATEAU_PATIENCE = 10
 
 
 class _SampleTransform:
@@ -86,291 +83,270 @@ def _as_rgb_image(value: Any) -> Any:
     return load_image(str(value))
 
 
-def train(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, Any]) -> dict[str, Any]:
-    """Run timm training with 3LC integration.
+@dataclass
+class _Setup:
+    """What training and collection both start from: the model on its device, and the tables as it reads them.
 
-    Args:
-        tables: Dict with 'train' and optional 'val' table URLs.
-        params: Training parameters (from config.params + internal fields).
-        callbacks: Dict with 'on_epoch', 'on_status', 'is_cancelled' callables.
-
-    Returns:
-        Dict with 'run_url' and 'final_metrics'.
-
+    Attributes:
+        model: The model, with its classifier for the plan's classes (none without labels).
+        device: Where it runs.
+        data_config: timm's input settings for the model, at the request's image size when one is given.
+        evaluated: The training table through the evaluation transform (no augmentation).
+        validated: The validation table through it; the training table's view when there is none.
     """
-    import timm
+
+    model: nn.Module
+    device: torch.device
+    data_config: dict[str, Any]
+    evaluated: Any
+    validated: Any
+
+
+def _setup(plan: Plan, on_status: Callable[[str], None], *, training: bool) -> _Setup:
     import timm.data
-    import tlc
-
-    on_epoch = callbacks.get("on_epoch", lambda *a: None)
-    on_status = callbacks.get("on_status", lambda m: None)
-    is_cancelled = callbacks.get("is_cancelled", lambda: False)
-
-    # ── Extract params ──
-    model_name = params.get("_model_name", "resnet50")
-    epochs = int(params.get("epochs", 10))
-    batch_size = int(params.get("batch_size", 32))
-    image_size = int(params.get("image_size", 224))
-    lr = float(params.get("lr", 1e-3))
-    weight_decay = float(params.get("weight_decay", 1e-4))
-    optimizer_name = params.get("optimizer", "adamw")
-    scheduler_name = params.get("scheduler", "cosine")
-    warmup_epochs = int(params.get("warmup_epochs", 3))
-
-    # Augmentation params
-    auto_augment = params.get("auto_augment", "")
-    reprob = float(params.get("reprob", 0.0))
-    mixup_alpha = float(params.get("mixup_alpha", 0.0))
-    cutmix_alpha = float(params.get("cutmix_alpha", 0.0))
-    hflip = _to_bool(params.get("hflip", True))
-    color_jitter = _to_bool(params.get("color_jitter", True))
-
-    # 3LC params
-    project_name = params.get("_project_name", "").strip() or None
-    project_root_url = params.get("_project_root_url", "").strip() or None
-    run_name = params.get("_run_name", "").strip() or None
-    image_column = params.get("_image_column", "image")
-    label_column = params.get("_label_column", "label")
-    task_type = params.get("_task_type", "classification")
-
-    embeddings_dim = int(params.get("image_embeddings_dim", params.get("embeddings_dim", 2)))
-    embeddings_reducer = params.get("image_embeddings_reducer", params.get("embeddings_reducer", "umap"))
-    write_full_embeddings = _to_bool(params.get("write_full_embeddings", False))
-    collect_loss = _to_bool(params.get("collect_loss", True))
-    sampling_weights = _to_bool(params.get("sampling_weights", False))
-    exclude_zero_training = _to_bool(params.get("exclude_zero_weight_training", False))
-    collection_val_only = _to_bool(params.get("collection_val_only", False))
-    collection_disable = _to_bool(params.get("collection_disable", False))
-    # Periodic per-sample metrics collection. Setting a start epoch opts in:
-    # collection then runs every ``collection_interval`` epochs from that epoch
-    # onward (anchored at the start), in addition to the final best-model pass.
-    # An empty start ("best only" in the UI) keeps the historical behaviour of a
-    # single final-pass collection.
-    collection_epoch_start_int = _parse_int(params.get("collection_epoch_start", ""), default=0)
-    collection_interval = _parse_int(params.get("collection_interval", "1"), default=1)
-    periodic_collection = collection_epoch_start_int > 0 and collection_interval > 0
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     on_status(f"Device: {device}")
-
-    # ── Load tables ──
-    on_status("Loading training table...")
-    train_table = tlc.Table.from_url(tables["train"])
-    num_classes = 0
-
-    if label_column:
-        try:
-            value_map = train_table.get_value_map(label_column)
-            if value_map:
-                num_classes = len(value_map)
-                on_status(f"Detected {num_classes} classes from '{label_column}'")
-        except Exception:
-            pass
-
-    if num_classes == 0 and task_type == "classification":
-        # Fallback: scan label column for max value
-        try:
-            labels_arr = train_table.get_column_as_pyarrow_array(label_column)
-            num_classes = int(max(labels_arr.to_pylist())) + 1
-            on_status(f"Inferred {num_classes} classes from label values")
-        except Exception:
-            num_classes = 2
-            on_status(f"Could not detect num_classes, defaulting to {num_classes}")
-
-    val_table = None
-    if tables.get("val"):
-        on_status("Loading validation table...")
-        val_table = tlc.Table.from_url(tables["val"])
-    else:
-        on_status("No validation table — using train table for validation.")
-        val_table = train_table
-
-    # ── Create timm model ──
-    # normalize_url expands a user-typed ``~`` (protocol URLs and alias tokens pass through
-    # untouched); without it a tilde path reaches torch.load literally and fails opaquely.
-    pretrained_url = normalize_url(params.get("pretrained_model_url", "").strip())
-    copy_model_to_run = _to_bool(params.get("copy_model_to_run", True))
-
-    on_status(f"Creating model: {model_name} (num_classes={num_classes})")
-    is_feature_extraction = task_type == "feature_extraction" or num_classes == 0
-
-    if pretrained_url:
-        # Fine-tune from user-provided checkpoint
-        on_status(f"Loading pretrained weights from: {pretrained_url}")
-        resolved_path = pretrained_url
-        try:
-            resolved = str(tlc.Url(pretrained_url).to_absolute())
-            if Path(resolved).exists():
-                resolved_path = resolved
-        except Exception:
-            pass
-
-        # Create model architecture, then load state dict
-        model = timm.create_model(
-            model_name,
-            pretrained=False,
-            num_classes=num_classes if not is_feature_extraction else 0,
-        )
-        state = torch.load(resolved_path, map_location="cpu", weights_only=True)
-        # Handle both raw state_dict and wrapped formats
-        if "state_dict" in state:
-            state = state["state_dict"]
-        elif "model" in state:
-            state = state["model"]
-        model.load_state_dict(state, strict=False)
-        on_status("Loaded pretrained weights successfully")
-    else:
-        model = timm.create_model(
-            model_name,
-            pretrained=True,
-            num_classes=num_classes if not is_feature_extraction else 0,
-        )
-    model = model.to(device)
-    num_params = sum(p.numel() for p in model.parameters())
-    on_status(f"Model loaded: {num_params / 1e6:.1f}M parameters")
-
-    # ── Create transforms ──
+    model = _model(plan, on_status, training=training).to(device)
+    on_status(f"Model loaded: {sum(p.numel() for p in model.parameters()) / 1e6:.1f}M parameters")
     data_config = timm.data.resolve_data_config(model.pretrained_cfg)
-    data_config["input_size"] = (3, image_size, image_size)
+    if plan.request.imgsz:
+        data_config["input_size"] = (3, plan.request.imgsz, plan.request.imgsz)
+    evaluation = timm.data.create_transform(**data_config, is_training=False)
+    columns = (plan.image_column, plan.label_column)
+    # A view doesn't change its table, so the views share the tables the plan opened.
+    evaluated = plan.train.with_transform(_SampleTransform(evaluation, *columns))
+    validated = plan.val.with_transform(_SampleTransform(evaluation, *columns)) if plan.val is not None else evaluated
+    return _Setup(model, device, data_config, evaluated, validated)
 
-    train_transform = timm.data.create_transform(
-        **data_config,
-        is_training=True,
-        auto_augment=auto_augment or None,
-        re_prob=reprob,
-        hflip=0.5 if hflip else 0.0,
-        color_jitter=0.4 if color_jitter else 0.0,
+
+def _model(plan: Plan, on_status: Callable[[str], None], *, training: bool) -> nn.Module:
+    """The model with a classifier for the plan's classes, from timm's pretrained weights or the checkpoint.
+
+    Training starts a new classifier for a checkpoint whose classifier has another class count; collection, which
+    would predict with a classifier never trained, needs the checkpoint's to be for the plan's classes.
+
+    Raises:
+        JobFailed: When the checkpoint's weights don't fit the model, in the plugin's words; torch's are its cause.
+
+    """
+    import timm
+
+    request = plan.request
+    on_status(f"Creating model: {request.model_name} (num_classes={plan.num_classes})")
+    # normalize_url expands a typed ``~`` (protocol URLs and alias tokens pass through untouched); without it a tilde
+    # path reaches torch.load as it is and fails.
+    checkpoint = normalize_url(request.pretrained_model_url)
+    if not checkpoint:
+        return timm.create_model(request.model_name, pretrained=True, num_classes=plan.num_classes)
+    on_status(f"Loading pretrained weights from: {checkpoint}")
+    source = _checkpoint_source(checkpoint)
+    model = timm.create_model(request.model_name, pretrained=False, num_classes=plan.num_classes)
+    state = torch.load(source, map_location="cpu", weights_only=True)
+    # A raw state dict, or one wrapped by the program that saved it.
+    if "state_dict" in state:
+        state = state["state_dict"]
+    elif "model" in state:
+        state = state["model"]
+    if training:
+        state = _without_mismatched_classifier(model, state, on_status)
+    try:
+        model.load_state_dict(state, strict=False)
+    except RuntimeError as error:
+        # What training doesn't fit is another architecture's weights; collection keeps the checkpoint's classifier.
+        fits = request.model_name
+        if not training and plan.num_classes:
+            fits += f" for {plan.num_classes} classes"
+        msg = (
+            f"The checkpoint {checkpoint} doesn't fit {fits}: set Model to the model it was trained as, or "
+            "Pretrained Model URL to one that fits"
+        )
+        raise JobFailed(msg) from error
+    on_status("Loaded pretrained weights successfully")
+    return model
+
+
+def _checkpoint_source(checkpoint: str) -> str | io.BytesIO:
+    """What ``torch.load`` reads the checkpoint from: a local file by its path; anything else 3LC reads (a bucket, an
+    alias to one, a URL) as the bytes 3LC reads there.
+
+    Raises:
+        JobFailed: When 3LC can't read it, in the plugin's words; the log has the cause.
+
+    """
+    import tlc
+
+    try:
+        resolved = str(tlc.Url(checkpoint).to_absolute())
+    except Exception:
+        logger.debug("Could not resolve %s as a 3LC URL", checkpoint, exc_info=True)
+        resolved = checkpoint
+    if Path(resolved).is_file():
+        return resolved
+    try:
+        return io.BytesIO(tlc.Url(checkpoint).read_bytes())
+    except Exception as error:
+        logger.warning("Could not read the checkpoint %s", checkpoint, exc_info=True)
+        msg = f"The checkpoint {checkpoint} can't be read: check Pretrained Model URL, and that this worker can read it"
+        raise JobFailed(msg) from error
+
+
+def _init_run(plan: Plan, run_name: str, root_url: str, doing: str, callbacks: dict[str, Any]) -> Any:
+    """The 3LC run the job writes to, reported through ``on_run`` once made; a run that can't be made fails it."""
+    import tlc
+
+    run = tlc.init(
+        project_name=plan.project or None,
+        root_url=root_url.strip() or None,
+        run_name=run_name.strip() or None,
+        description=f"timm {plan.request.model_name} {doing}",
     )
-    val_transform = timm.data.create_transform(**data_config, is_training=False)
+    callbacks.get("on_run", lambda made: None)(run)
+    on_status = callbacks.get("on_status", lambda message: None)
+    on_status(f"3LC Run created: {run_name}")
+    on_status(f"Run URL: {run.url}")
+    return run
 
-    on_status(f"Transforms: train={train_transform.__class__.__name__}, image_size={image_size}")
 
-    # ── Build transformed views over the tables ──
-    # TableView is non-mutating, so train and val views can share the same underlying table.
-    train_view = train_table.with_transform(_SampleTransform(train_transform, image_column, label_column))
-    val_view = val_table.with_transform(_SampleTransform(val_transform, image_column, label_column))
+def train(plan: Plan, run_name: str, root_url: str, callbacks: dict[str, Any]) -> Outcome:
+    """Train the plan's model on its tables, collect per-sample metrics with the best epoch's model, and keep both.
 
-    # ── DataLoaders ──
+    Args:
+        plan: What to train, on which tables, into which project.
+        run_name: The run's name; empty leaves it to tlc.
+        root_url: The project root the run goes under; empty leaves it to tlc.
+        callbacks: ``on_run`` (the run, once made), ``on_epoch`` (each reported batch and each epoch's end),
+            ``on_status`` (a line of what it does) and ``is_cancelled``.
+
+    Returns:
+        The run, and once an epoch has ended the best validation accuracy, its epoch and the last losses.
+
+    """
+    import timm.data
+    import tlc
+    import torchvision.transforms
+
+    from tlc_plugin_timm.plan import Outcome
+
+    request = plan.request
+    on_epoch = callbacks.get("on_epoch", lambda *a: None)
+    on_status = callbacks.get("on_status", lambda m: None)
+    is_cancelled = callbacks.get("is_cancelled", lambda: False)
+    epochs = request.epochs
+
+    setup = _setup(plan, on_status, training=True)
+    model, device = setup.model, setup.device
+    if plan.val is None:
+        on_status("No validation table — using train table for validation.")
+
+    # timm's transforms have no TrivialAugment policy, so torchvision's takes the place timm gives its own
+    # policies: after the crop and flip, before the tensor steps, and with no colour jitter.
+    trivial_augment = request.auto_augment == "trivialaugment"
+    train_transform = timm.data.create_transform(
+        **setup.data_config,
+        is_training=True,
+        auto_augment=None if trivial_augment else request.auto_augment or None,
+        re_prob=request.erasing,
+        hflip=0.5 if request.hflip else 0.0,
+        color_jitter=0.4 if request.color_jitter and not trivial_augment else 0.0,
+        separate=trivial_augment,
+    )
+    if trivial_augment:
+        crop_and_flip, _, tensor_steps = train_transform
+        train_transform = torchvision.transforms.Compose([
+            crop_and_flip,
+            torchvision.transforms.TrivialAugmentWide(),
+            tensor_steps,
+        ])
+    size = setup.data_config["input_size"][-1]
+    on_status(f"Transforms: train={train_transform.__class__.__name__}, image_size={size}")
+    trained = plan.train.with_transform(_SampleTransform(train_transform, plan.image_column, plan.label_column))
+
     sampler = None
-    shuffle = True
-    if sampling_weights or exclude_zero_training:
+    if request.sampling_weights or request.exclude_zero_weight_training:
         try:
             from tlc.integration.torch.samplers import create_sampler
 
             sampler = create_sampler(
-                train_table,
-                exclude_zero_weights=exclude_zero_training,
-                weighted=sampling_weights,
+                plan.train,
+                exclude_zero_weights=request.exclude_zero_weight_training,
+                weighted=request.sampling_weights,
             )
-            shuffle = False
-        except Exception as e:
-            on_status(f"Warning: could not create sampler: {e}")
-
-    num_workers = int(params.get("num_workers", 8))
+        except Exception:
+            logger.warning("Could not make a sampler of the sample weights", exc_info=True)
+            on_status("The sample weights can't be used: training on every row, shuffled")
     train_loader: DataLoader[Any] = DataLoader(
-        cast("Dataset[Any]", train_view),
-        batch_size=batch_size,
-        shuffle=shuffle if sampler is None else False,
+        cast("Dataset[Any]", trained),
+        batch_size=request.batch,
+        shuffle=sampler is None,
         sampler=sampler,
-        num_workers=num_workers,
+        num_workers=request.workers,
         pin_memory=True,
         drop_last=True,
     )
     val_loader: DataLoader[Any] = DataLoader(
-        cast("Dataset[Any]", val_view),
-        batch_size=batch_size,
+        cast("Dataset[Any]", setup.validated),
+        batch_size=request.batch,
         shuffle=False,
-        num_workers=num_workers,
+        num_workers=request.workers,
         pin_memory=True,
     )
+    on_status(f"Train: {plan.rows} samples, {len(train_loader)} batches")
+    on_status(f"Val: {len(setup.validated)} samples, {len(val_loader)} batches")
 
-    on_status(f"Train: {len(train_table)} samples, {len(train_loader)} batches")
-    on_status(f"Val: {len(val_view)} samples, {len(val_loader)} batches")
+    optimizer = _create_optimizer(model, request.optimizer, request.lr0, request.weight_decay)
+    on_status(f"Optimizer: {request.optimizer}, lr={request.lr0}, weight_decay={request.weight_decay}")
+    scheduler = _create_scheduler(optimizer, request.scheduler, epochs, request.warmup_epochs)
+    on_status(f"Scheduler: {request.scheduler}, warmup={request.warmup_epochs}")
 
-    # ── Optimizer ──
-    optimizer = _create_optimizer(model, optimizer_name, lr, weight_decay)
-    on_status(f"Optimizer: {optimizer_name}, lr={lr}, weight_decay={weight_decay}")
-
-    # ── Scheduler ──
-    scheduler = _create_scheduler(optimizer, scheduler_name, epochs, warmup_epochs, len(train_loader))
-    on_status(f"Scheduler: {scheduler_name}, warmup={warmup_epochs}")
-
-    # ── Loss ──
     criterion = nn.CrossEntropyLoss()
-
-    # ── Mixup / CutMix ──
     mixup_fn = None
-    if mixup_alpha > 0 or cutmix_alpha > 0:
+    if request.mixup_alpha > 0 or request.cutmix_alpha > 0:
         try:
             from timm.data.mixup import Mixup
 
             mixup_fn = Mixup(
-                mixup_alpha=mixup_alpha,
-                cutmix_alpha=cutmix_alpha,
-                num_classes=num_classes,
+                mixup_alpha=request.mixup_alpha, cutmix_alpha=request.cutmix_alpha, num_classes=plan.num_classes
             )
-            criterion = nn.CrossEntropyLoss() if mixup_fn is None else nn.CrossEntropyLoss(label_smoothing=0.1)
-            on_status(f"Mixup: alpha={mixup_alpha}, CutMix: alpha={cutmix_alpha}")
-        except Exception as e:
-            on_status(f"Warning: could not create Mixup: {e}")
+            criterion = nn.CrossEntropyLoss(label_smoothing=0.1)
+            on_status(f"Mixup: alpha={request.mixup_alpha}, CutMix: alpha={request.cutmix_alpha}")
+        except Exception:
+            logger.warning("Could not make MixUp and CutMix", exc_info=True)
+            on_status("MixUp and CutMix can't be used: training without them")
 
-    # ── 3LC Run ──
-    run = None
-    if not collection_disable:
-        try:
-            run = tlc.init(
-                project_name=project_name,
-                root_url=project_root_url,
-                run_name=run_name,
-                description=f"timm {model_name} training",
-            )
-            on_status(f"3LC Run created: {run_name}")
-            on_status(f"Run URL: {run.url}")
-        except Exception as e:
-            on_status(f"Warning: could not create 3LC Run: {e}")
+    # Made also when collection is disabled: it keeps each epoch's metrics and the best model.
+    run = _init_run(plan, run_name, root_url, "training", callbacks)
+
+    # Periodic per-sample collection: a start epoch opts in, and collection then runs every interval epochs from
+    # it, besides the pass after training on the best model. Without one only that pass collects.
+    start = request.collection_epoch_start or 0
+    interval = request.collection_epoch_interval
+    periodic = start > 0
 
     def _collect_at(collect_model: nn.Module, epoch_tag: int, *, update_status: bool) -> None:
-        """Run a per-sample metrics collection pass on the given model.
+        """A per-sample metrics pass with ``collect_model``, each table's metrics tagged with ``epoch_tag``.
 
-        Each pass writes its own metrics table tagged with ``epoch_tag`` (via
-        ``add_metrics`` constants) so periodic collections stay distinguishable
-        by epoch. ``update_status`` flips the run into the "collecting" state —
-        used for the final pass, but skipped for in-training periodic passes so
-        the run stays in its running state.
+        ``update_status`` puts the run in its collecting state: for the pass after training, not for the passes
+        while training, which leave it running.
         """
-        if update_status and run is not None:
+        if update_status:
             run.set_status_collecting()
         on_status(f"Collecting per-sample metrics (epoch {epoch_tag})...")
-        # View over the train table with val_transform (no augmentation) for
-        # deterministic metrics.
-        train_view_for_collect = train_table.with_transform(_SampleTransform(val_transform, image_column, label_column))
         _collect_metrics(
             model=collect_model,
-            train_table=train_view_for_collect,
-            val_table_mapped=val_view,
-            tables=tables,
+            targets=_targets(plan, setup),
             run=run,
             device=device,
-            batch_size=batch_size,
-            num_workers=num_workers,
-            image_column=image_column,
-            label_column=label_column,
-            val_transform=val_transform,
-            embeddings_dim=embeddings_dim,
-            embeddings_reducer=embeddings_reducer,
-            write_full_embeddings=write_full_embeddings,
-            collect_loss=collect_loss,
-            collection_val_only=collection_val_only,
-            num_classes=num_classes,
+            plan=plan,
             epoch=epoch_tag,
             on_status=on_status,
             is_cancelled=is_cancelled,
         )
 
-    # ── Training loop ──
     best_val_acc = 0.0
     best_model_state = None
     best_epoch = 0
+    last: dict[str, float] = {}
 
     on_status("Starting training...")
 
@@ -379,7 +355,6 @@ def train(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, A
             on_status(f"Training cancelled at epoch {epoch}")
             break
 
-        # ── Train phase ──
         model.train()
         train_loss = 0.0
         train_correct = 0
@@ -409,7 +384,6 @@ def train(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, A
                 train_correct += (outputs.argmax(1) == labels).sum().item()
             train_total += images.size(0)
 
-            # Batch progress
             if (batch_idx + 1) % max(1, len(train_loader) // 10) == 0 or batch_idx == len(train_loader) - 1:
                 batch_frac = (batch_idx + 1) / len(train_loader)
                 on_epoch(
@@ -426,14 +400,12 @@ def train(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, A
         if is_cancelled():
             break
 
-        # Step scheduler
-        if scheduler is not None:
+        if scheduler is not None and not isinstance(scheduler, _PlateauAfterWarmup):
             scheduler.step()
 
         avg_train_loss = train_loss / max(train_total, 1)
         train_acc = 100.0 * train_correct / max(train_total, 1) if mixup_fn is None else 0.0
 
-        # ── Val phase ──
         model.eval()
         val_loss = 0.0
         val_correct = 0
@@ -471,8 +443,9 @@ def train(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, A
 
         avg_val_loss = val_loss / max(val_total, 1)
         val_acc = 100.0 * val_correct / max(val_total, 1)
+        if isinstance(scheduler, _PlateauAfterWarmup):
+            scheduler.step(avg_val_loss)
 
-        # Epoch metrics
         metrics: dict[str, Any] = {
             "train_loss": round(avg_train_loss, 4),
             "val_loss": round(avg_val_loss, 4),
@@ -481,297 +454,191 @@ def train(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, A
         if mixup_fn is None:
             metrics["train_acc"] = round(train_acc, 2)
         metrics["lr"] = round(optimizer.param_groups[0]["lr"], 6)
+        last = {"train_loss": metrics["train_loss"], "val_loss": metrics["val_loss"]}
 
         on_epoch(epoch, epochs, metrics)
         on_status(f"Epoch {epoch}/{epochs}: val_acc={val_acc:.2f}%, val_loss={avg_val_loss:.4f}")
 
-        # Log to 3LC Run
-        if run is not None:
-            try:
-                tlc.log({
-                    "epoch": epoch,
-                    "val_accuracy": val_acc,
-                    "val_loss": avg_val_loss,
-                    "train_loss": avg_train_loss,
-                })
-            except Exception:
-                pass
+        try:
+            tlc.log({"epoch": epoch, "val_accuracy": val_acc, "val_loss": avg_val_loss, "train_loss": avg_train_loss})
+        except Exception:
+            logger.warning("Could not log epoch %d's metrics to the run", epoch, exc_info=True)
 
-        # Track best model
-        if val_acc > best_val_acc:
+        # The best epoch is the first with the highest validation accuracy, 0% included, so every run that
+        # validates an epoch keeps a model.
+        if best_model_state is None or val_acc > best_val_acc:
             best_val_acc = val_acc
             best_model_state = {k: v.cpu().clone() for k, v in model.state_dict().items()}
             best_epoch = epoch
 
-        # Periodic per-sample metrics collection on the current model. Skip the
-        # final epoch: the post-training pass below always collects the
-        # best/final model, so collecting here too would write a duplicate
-        # metrics table for that same state.
+        # The last epoch is left to the pass after training, which collects the best model: collecting it here
+        # too would write a second metrics table for the same model.
         if (
-            run is not None
-            and not collection_disable
-            and periodic_collection
-            and epoch >= collection_epoch_start_int
-            and epoch < epochs
-            and (epoch - collection_epoch_start_int) % collection_interval == 0
+            not request.collection_disable
+            and periodic
+            and start <= epoch < epochs
+            and (epoch - start) % interval == 0
             and not is_cancelled()
         ):
             try:
                 _collect_at(model, epoch, update_status=False)
-            except Exception as e:
-                on_status(f"Warning: periodic metrics collection failed at epoch {epoch}: {e}")
-                traceback.print_exc()
+            except Exception:
+                logger.exception("Collecting metrics after epoch %d failed", epoch)
+                on_status(f"Collecting metrics after epoch {epoch} failed: training goes on")
 
     cancelled = is_cancelled()
     if cancelled:
         on_status(f"Training stopped at epoch {epoch}/{epochs}")
-
-    # ── Set run status based on outcome ──
-    run_url = None
-    if run is not None:
-        run_url = str(run.url)
-
-    if cancelled:
-        # Cancelled — mark run and skip collection
-        if run is not None:
-            try:
-                run.set_status_cancelled()
-            except Exception:
-                pass
+        try:
+            run.set_status_cancelled()
+        except Exception:
+            logger.warning("Could not mark the stopped run cancelled", exc_info=True)
     else:
-        # Restore best model
         if best_model_state is not None:
             model.load_state_dict(best_model_state)
             model = model.to(device)
             on_status(f"Restored best model from epoch {best_epoch} (val_acc={best_val_acc:.2f}%)")
 
-        # ── Metrics collection ──
-        # Final pass: collect on the restored best model, tagged with
-        # ``best_epoch`` so it lines up with any periodic passes. Skip it only
-        # when a periodic pass already collected the best epoch — that pass ran
-        # on the same model state with the same epoch tag, so re-collecting here
-        # would write a duplicate metrics table.
-        best_already_collected = (
-            periodic_collection
-            and collection_epoch_start_int <= best_epoch < epochs
-            and (best_epoch - collection_epoch_start_int) % collection_interval == 0
-        )
-        if run is not None and not collection_disable and not best_already_collected:
+        # The pass after training collects the best model, tagged with its epoch so that it lines up with the
+        # periodic passes; it is left out when a periodic pass already collected that epoch.
+        best_already_collected = periodic and start <= best_epoch < epochs and (best_epoch - start) % interval == 0
+        if not request.collection_disable and not best_already_collected:
             try:
                 _collect_at(model, best_epoch, update_status=True)
-            except Exception as e:
-                on_status(f"Warning: metrics collection failed: {e}")
-                traceback.print_exc()
+            except Exception:
+                logger.exception("Collecting metrics after training failed")
+                on_status("Collecting metrics failed: the run keeps each epoch's metrics and the best model")
 
-            try:
-                run.set_status_completed()
-                on_status(f"Run completed: {run_url}")
-            except Exception as e:
-                on_status(f"Warning: could not finalize run: {e}")
+        try:
+            run.set_status_completed()
+            on_status(f"Run completed: {run.url}")
+        except Exception:
+            logger.warning("Could not mark the run completed", exc_info=True)
+            on_status("The run can't be marked completed: see the Compute Service's log")
 
-    # ── Save model checkpoint and store model info in Run ──
-    if best_model_state is not None and run_url and not cancelled and copy_model_to_run:
+    if best_model_state is not None and not cancelled and request.copy_model_to_run:
         from tlc_plugin_sdk.shared.model_storage import save_model_to_run, store_model_info_in_run
 
         try:
             model_path = save_model_to_run(
-                run_url=run_url,
+                run_url=str(run.url),
                 model_data=best_model_state,
                 filename="best_model.pt",
                 on_status=on_status,
             )
-            if run is not None:
-                store_model_info_in_run(
-                    run=run,
-                    model_name=model_name,
-                    model_path=model_path,
-                    source_url=pretrained_url,
-                    on_status=on_status,
-                )
-        except Exception as e:
-            on_status(f"Warning: could not save model checkpoint: {e}")
+            store_model_info_in_run(
+                run=run,
+                model_name=request.model_name,
+                model_path=model_path,
+                source_url=normalize_url(request.pretrained_model_url),
+                on_status=on_status,
+            )
+        except Exception:
+            logger.exception("Could not save the best model to the run")
+            on_status("The best model can't be saved to the run: see the Compute Service's log")
 
-    # Clean up
     del model, train_loader, val_loader
     if best_model_state is not None:
         del best_model_state
     torch.cuda.empty_cache()
     gc.collect()
 
-    return {
-        "run_url": run_url,
-        "final_metrics": {
-            "best_val_acc": round(best_val_acc, 2),
-            "best_epoch": best_epoch,
-        },
-    }
+    if not best_epoch:
+        return Outcome(run)
+    return Outcome(run, {"best_val_acc": round(best_val_acc, 2), "best_epoch": best_epoch, **last})
 
 
-def collect(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, Any]) -> dict[str, Any]:
-    """Run metrics collection only (no training) with a pretrained timm model.
+def _without_mismatched_classifier(
+    model: nn.Module, state: dict[str, Any], on_status: Callable[[str], None]
+) -> dict[str, Any]:
+    """The checkpoint's weights without its classifier's when their shapes differ from the model's.
+
+    A checkpoint trained on another number of classes then fine-tunes with a new classifier. Any other weight
+    whose shape differs still fails the load.
+    """
+    classifier = model.pretrained_cfg.get("classifier") or ()
+    prefixes = (classifier,) if isinstance(classifier, str) else tuple(classifier)
+    shapes = {key: value.shape for key, value in model.state_dict().items()}
+    dropped = [
+        key
+        for key, value in state.items()
+        if key in shapes
+        and getattr(value, "shape", shapes[key]) != shapes[key]
+        and any(key.startswith(f"{prefix}.") for prefix in prefixes)
+    ]
+    if not dropped:
+        return state
+    on_status(f"The checkpoint's classifier has another class count: training a new one ({', '.join(dropped)})")
+    return {key: value for key, value in state.items() if key not in dropped}
+
+
+def collect(plan: Plan, run_name: str, root_url: str, callbacks: dict[str, Any]) -> Outcome:
+    """Collect per-sample metrics with the plan's model on its tables, without training, into a new run.
 
     Args:
-        tables: Dict with 'train' and optional 'val' table URLs.
-        params: Collection parameters.
-        callbacks: Dict with 'on_status', 'is_cancelled' callables.
+        plan: Which model, on which tables, into which project.
+        run_name: The run's name; empty leaves it to tlc.
+        root_url: The project root the run goes under; empty leaves it to tlc.
+        callbacks: ``on_run`` (the run, once made), ``on_status`` (a line of what it does) and ``is_cancelled``.
 
     Returns:
-        Dict with 'run_url'.
+        The run.
 
     """
-    import timm
-    import timm.data
-    import tlc
+    from tlc_plugin_timm.plan import Outcome
 
     on_status = callbacks.get("on_status", lambda m: None)
     is_cancelled = callbacks.get("is_cancelled", lambda: False)
 
-    model_name = params.get("_model_name", "resnet50")
-    batch_size = int(params.get("batch_size", 32))
-    image_size = int(params.get("image_size", 224))
-    image_column = params.get("_image_column", "image")
-    label_column = params.get("_label_column", "label")
-    project_name = params.get("_project_name", "").strip() or None
-    project_root_url = params.get("_project_root_url", "").strip() or None
-    run_name = params.get("_run_name", "").strip() or None
-    embeddings_dim = int(params.get("image_embeddings_dim", params.get("embeddings_dim", 2)))
-    embeddings_reducer = params.get("image_embeddings_reducer", params.get("embeddings_reducer", "umap"))
-    write_full_embeddings = _to_bool(params.get("write_full_embeddings", False))
-    collect_loss = _to_bool(params.get("collect_loss", True))
-    collection_val_only = _to_bool(params.get("collection_val_only", False))
+    setup = _setup(plan, on_status, training=False)
+    setup.model.eval()
+    run = _init_run(plan, run_name, root_url, "collection", callbacks)
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    on_status(f"Device: {device}")
-
-    # Load tables
-    on_status("Loading training table...")
-    train_table = tlc.Table.from_url(tables["train"])
-    num_classes = 0
-    if label_column:
-        try:
-            value_map = train_table.get_value_map(label_column)
-            if value_map:
-                num_classes = len(value_map)
-        except Exception:
-            try:
-                labels_arr = train_table.get_column_as_pyarrow_array(label_column)
-                num_classes = int(max(labels_arr.to_pylist())) + 1
-            except Exception:
-                pass
-
-    val_table = None
-    if tables.get("val"):
-        on_status("Loading validation table...")
-        val_table = tlc.Table.from_url(tables["val"])
-    else:
-        val_table = train_table
-
-    # Create model (pretrained, no training)
-    pretrained_url = normalize_url(params.get("pretrained_model_url", "").strip())
-    if pretrained_url:
-        on_status(f"Loading model from: {pretrained_url}")
-        resolved_path = pretrained_url
-        try:
-            resolved = str(tlc.Url(pretrained_url).to_absolute())
-            if Path(resolved).exists():
-                resolved_path = resolved
-        except Exception:
-            pass
-        model = timm.create_model(model_name, pretrained=False, num_classes=max(0, num_classes))
-        state = torch.load(resolved_path, map_location="cpu", weights_only=True)
-        if "state_dict" in state:
-            state = state["state_dict"]
-        elif "model" in state:
-            state = state["model"]
-        model.load_state_dict(state, strict=False)
-        on_status("Loaded pretrained weights successfully")
-    else:
-        on_status(f"Loading pretrained model: {model_name}")
-        model = timm.create_model(model_name, pretrained=True, num_classes=max(0, num_classes))
-    model = model.to(device)
-    model.eval()
-
-    # Create val transform
-    data_config = timm.data.resolve_data_config(model.pretrained_cfg)
-    data_config["input_size"] = (3, image_size, image_size)
-    val_transform = timm.data.create_transform(**data_config, is_training=False)
-
-    # Build transformed views over the tables
-    sample_transform = _SampleTransform(val_transform, image_column, label_column)
-    train_view = train_table.with_transform(sample_transform)
-    val_view = val_table.with_transform(sample_transform) if tables.get("val") else train_view
-
-    num_workers = int(params.get("num_workers", 8))
-
-    # Create 3LC Run
-    run = tlc.init(
-        project_name=project_name,
-        root_url=project_root_url,
-        run_name=run_name,
-        description=f"timm {model_name} collection",
-    )
-    on_status(f"3LC Run created: {run_name}")
-    on_status(f"Run URL: {run.url}")
-
-    # Collect metrics
     run.set_status_collecting()
     on_status("Collecting per-sample metrics...")
     _collect_metrics(
-        model=model,
-        train_table=train_view,
-        val_table_mapped=val_view,
-        tables=tables,
+        model=setup.model,
+        targets=_targets(plan, setup),
         run=run,
-        device=device,
-        batch_size=batch_size,
-        num_workers=num_workers,
-        image_column=image_column,
-        label_column=label_column,
-        val_transform=val_transform,
-        embeddings_dim=embeddings_dim,
-        embeddings_reducer=embeddings_reducer,
-        write_full_embeddings=write_full_embeddings,
-        collect_loss=collect_loss,
-        collection_val_only=collection_val_only,
-        num_classes=num_classes,
+        device=setup.device,
+        plan=plan,
         on_status=on_status,
         is_cancelled=is_cancelled,
     )
 
-    run_url = str(run.url)
     if is_cancelled():
         run.set_status_cancelled()
-        on_status(f"Collection cancelled: {run_url}")
+        on_status(f"Collection cancelled: {run.url}")
     else:
         run.set_status_completed()
-        on_status(f"Collection completed: {run_url}")
+        on_status(f"Collection completed: {run.url}")
 
-    del model
+    del setup
     torch.cuda.empty_cache()
     gc.collect()
+    return Outcome(run)
 
-    return {"run_url": run_url, "final_metrics": {}}
+
+def _targets(plan: Plan, setup: _Setup) -> list[tuple[str, Any, Any]]:
+    """The tables metrics are collected on, each as its split's name, its view and the table itself.
+
+    The training table unless Val Only asks for the validation table alone; the validation table when there is one.
+    """
+    targets = []
+    if not plan.request.collection_val_only or plan.val is None:
+        targets.append(("train", setup.evaluated, plan.train))
+    if plan.val is not None:
+        targets.append(("val", setup.validated, plan.val))
+    return targets
 
 
 def _collect_metrics(
     *,
     model: nn.Module,
-    train_table: Any,
-    val_table_mapped: Any,
-    tables: dict[str, str],
+    targets: list[tuple[str, Any, Any]],
     run: Any,
     device: torch.device,
-    batch_size: int,
-    num_workers: int,
-    image_column: str,
-    label_column: str,
-    val_transform: Any,
-    embeddings_dim: int,
-    embeddings_reducer: str,
-    write_full_embeddings: bool,
-    collect_loss: bool,
-    collection_val_only: bool,
-    num_classes: int,
+    plan: Plan,
     on_status: Any,
     is_cancelled: Any,
     epoch: int | None = None,
@@ -780,22 +647,11 @@ def _collect_metrics(
 
     Args:
         model: Trained or pretrained timm model.
-        train_table: TableView of the train table (val transform applied).
-        val_table_mapped: TableView of the val table.
-        tables: Raw table URLs dict.
+        targets: The tables to collect on, as :func:`_targets` gives them.
         run: 3LC Run object.
         device: Torch device.
-        batch_size: Batch size for inference.
-        num_workers: DataLoader workers.
-        image_column: Image column name.
-        label_column: Label column name.
-        val_transform: Validation transform (for re-mapping if needed).
-        embeddings_dim: Target embedding dimensionality (0=disabled, 2, 3).
-        embeddings_reducer: Reducer algorithm ('umap' or 'pacmap').
-        write_full_embeddings: If True, also write the full (unreduced) embeddings as a metric.
-        collect_loss: Whether to collect per-sample loss.
-        collection_val_only: Only collect on val set.
-        num_classes: Number of classes.
+        plan: The batch size, the loader processes, the embeddings and the loss to collect, the label column whose
+            schema the predicted column copies, and the classes.
         on_status: Status callback.
         is_cancelled: Cancellation check callback.
         epoch: When set, tag the written metrics table with this epoch (added
@@ -805,36 +661,30 @@ def _collect_metrics(
     """
     import tlc
 
+    request = plan.request
+    embeddings_dim = request.image_embeddings_dim
+    embeddings_reducer = request.image_embeddings_reducer
+    num_classes = plan.num_classes
     model.eval()
 
     # Check if model supports forward_features + forward_head (all timm models do)
     use_forward_head = hasattr(model, "forward_features") and hasattr(model, "forward_head")
 
-    # Determine which tables to collect on
-    collect_targets: list[tuple[str, Any, str]] = []
-    if not collection_val_only:
-        collect_targets.append(("train", train_table, tables["train"]))
-    if tables.get("val"):
-        collect_targets.append(("val", val_table_mapped, tables["val"]))
-    elif collection_val_only:
-        # Val-only but no val table — use train
-        collect_targets.append(("train", train_table, tables["train"]))
-
-    criterion = nn.CrossEntropyLoss(reduction="none") if collect_loss and num_classes > 0 else None
+    criterion = nn.CrossEntropyLoss(reduction="none") if request.collect_loss and num_classes > 0 else None
 
     # ── Pass 1: Inference — collect raw embeddings + predictions per split ──
     split_results: list[dict[str, Any]] = []
-    for split_name, table, table_url in collect_targets:
+    for split_name, view, table in targets:
         if is_cancelled():
             break
 
-        on_status(f"Collecting metrics on {split_name} ({len(table)} samples)...")
+        on_status(f"Collecting metrics on {split_name} ({len(view)} samples)...")
 
         loader = DataLoader(
-            table,
-            batch_size=batch_size,
+            view,
+            batch_size=request.batch,
             shuffle=False,
-            num_workers=num_workers,
+            num_workers=request.workers,
             pin_memory=True,
         )
 
@@ -882,14 +732,12 @@ def _collect_metrics(
 
         split_results.append({
             "split_name": split_name,
-            "table_url": table_url,
+            "table": table,
             "embeddings": np.vstack(all_embeddings) if all_embeddings else None,
             "predicted": np.concatenate(all_predicted) if all_predicted else None,
             "confidence": np.concatenate(all_confidence) if all_confidence else None,
             "loss": np.concatenate(all_loss) if all_loss else None,
         })
-
-    del all_embeddings, all_predicted, all_confidence, all_loss
 
     # ── Pass 2: Reduce embeddings — fit on train, transform all splits ──
     # This ensures train and val embeddings share the same coordinate space.
@@ -921,7 +769,7 @@ def _collect_metrics(
             break
 
         split_name = sr["split_name"]
-        table_url = sr["table_url"]
+        table = sr["table"]
         run_metrics: dict[str, Any] = {}
         column_schemas: dict[str, Any] = {}
 
@@ -937,23 +785,19 @@ def _collect_metrics(
             )
             on_status(f"Reduced {split_name} embeddings: {reduced.shape}")
 
-        if write_full_embeddings and sr["embeddings"] is not None:
+        if request.image_embeddings_keep_full and sr["embeddings"] is not None:
             run_metrics["full_embeddings"] = list(sr["embeddings"])
             on_status(f"Full {split_name} embeddings: {sr['embeddings'].shape}")
 
         if sr["predicted"] is not None:
             run_metrics["predicted"] = sr["predicted"]
-
-            # Copy the label column's schema so predicted has the same categorical map
+            # The predicted column takes the label column's schema, and so its classes' names.
             try:
-                import copy
-
-                source_table = tlc.Table.from_url(table_url)
-                label_schema = source_table.rows_schema.values.get(label_column)
+                label_schema = table.rows_schema.values.get(plan.label_column)
                 if label_schema is not None:
                     column_schemas["predicted"] = copy.deepcopy(label_schema)
             except Exception:
-                pass
+                logger.warning("Could not copy the schema of %s's labels", split_name, exc_info=True)
 
         if sr["confidence"] is not None:
             run_metrics["confidence"] = sr["confidence"]
@@ -961,19 +805,18 @@ def _collect_metrics(
         if sr["loss"] is not None:
             run_metrics["loss"] = sr["loss"]
 
-        # Store metrics
         if run_metrics:
             on_status(f"Storing {split_name} metrics ({len(run_metrics)} columns)...")
             try:
                 run.add_metrics(
                     run_metrics,
-                    foreign_table_url=table_url,
+                    foreign_table_url=str(table.url),
                     schema=column_schemas or None,
                     constants={"epoch": epoch} if epoch is not None else None,
                 )
-            except Exception as e:
-                on_status(f"Warning: failed to store {split_name} metrics: {e}")
-                traceback.print_exc()
+            except Exception:
+                logger.exception("Could not store the %s metrics", split_name)
+                on_status(f"The {split_name} metrics can't be stored: see the Compute Service's log")
 
     del split_results
     gc.collect()
@@ -1067,12 +910,36 @@ def _create_optimizer(model: nn.Module, name: str, lr: float, weight_decay: floa
         return torch.optim.AdamW(params, lr=lr, weight_decay=weight_decay)
 
 
+class _PlateauAfterWarmup:
+    """The linear warmup, then ReduceLROnPlateau on the validation loss; stepped with each epoch's loss."""
+
+    def __init__(self, optimizer: torch.optim.Optimizer, warmup_epochs: int) -> None:
+        self._warmup_epochs = max(0, warmup_epochs)
+        self._warmup = (
+            torch.optim.lr_scheduler.LinearLR(
+                optimizer, start_factor=WARMUP_START_FACTOR, end_factor=1.0, total_iters=self._warmup_epochs
+            )
+            if self._warmup_epochs
+            else None
+        )
+        self._plateau = torch.optim.lr_scheduler.ReduceLROnPlateau(
+            optimizer, mode="min", factor=PLATEAU_FACTOR, patience=PLATEAU_PATIENCE
+        )
+        self._epochs = 0
+
+    def step(self, val_loss: float) -> None:
+        self._epochs += 1
+        if self._warmup is not None and self._epochs <= self._warmup_epochs:
+            self._warmup.step()
+        else:
+            self._plateau.step(val_loss)
+
+
 def _create_scheduler(
     optimizer: torch.optim.Optimizer,
     name: str,
     epochs: int,
     warmup_epochs: int,
-    steps_per_epoch: int,
 ) -> Any:
     """Create a learning rate scheduler with optional linear warmup.
 
@@ -1081,16 +948,15 @@ def _create_scheduler(
         name: Scheduler name — "cosine", "step", or "plateau".
         epochs: Total training epochs.
         warmup_epochs: Number of warmup epochs (linear ramp from ~0 to base LR).
-        steps_per_epoch: Not used currently (schedulers step per-epoch).
 
     Returns:
-        A scheduler, or None for plateau.
+        A scheduler stepped once per epoch: "plateau"'s with the epoch's validation loss.
 
     """
     name = name.lower()
 
     if name == "plateau":
-        return None  # ReduceLROnPlateau needs val loss — skip for now
+        return _PlateauAfterWarmup(optimizer, warmup_epochs)
 
     # Build the main scheduler over the post-warmup epochs
     main_epochs = max(1, epochs - warmup_epochs)
@@ -1105,9 +971,8 @@ def _create_scheduler(
     if warmup_epochs <= 0:
         return main_scheduler
 
-    # Linear warmup: ramp from 1/10th of base LR to full LR over warmup_epochs
     warmup_scheduler = torch.optim.lr_scheduler.LinearLR(
-        optimizer, start_factor=0.1, end_factor=1.0, total_iters=warmup_epochs
+        optimizer, start_factor=WARMUP_START_FACTOR, end_factor=1.0, total_iters=warmup_epochs
     )
 
     return torch.optim.lr_scheduler.SequentialLR(

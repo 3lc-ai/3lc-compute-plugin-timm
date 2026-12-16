@@ -1,18 +1,19 @@
 # Copyright 2026 3LC Inc.
 # SPDX-License-Identifier: Apache-2.0
-"""The plugin on fakes of ``tlc`` and of its trainer, for tests that harness it as a worker does.
+"""The plugin on fakes of ``tlc``, of timm's model list and of its trainer, for tests that harness it as a worker does.
 
-``tlc`` needs an API key to import, and the trainer needs torch and timm, which CI does not install. The
-fakes record what the plugin hands them: the tables and parameters each training or collection gets, and
-they drive the callbacks ``run_job`` passes the trainer as the trainer does (each batch, each epoch, the
-collection that follows).
+``tlc`` needs an API key to import, and timm and the trainer need torch, which CI does not install. The fakes
+answer what the plan reads (a table's project, columns, classes, rows and newest revision; whether timm knows a
+model, and its input size) and record what the plugin hands the trainer: the plan of each training or collection,
+the run's name and root. They drive the callbacks the job passes the trainer as the trainer does (the run, each
+batch, each epoch, the collection that follows).
 """
 
 from __future__ import annotations
 
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
@@ -56,18 +57,100 @@ PAGE_PARAMS: dict[str, Any] = {
 }
 
 
+CLASSES = ["cat", "dog", "bird"]
+# The models timm knows here, and their pretrained settings: an input size, whether it is the only one, and where
+# the weights are ("" for none).
+MODELS: dict[str, tuple[int, bool, str]] = {
+    "resnet18": (224, False, "timm/resnet18.a1_in1k"),
+    "resnet50": (224, False, "timm/resnet50.a1_in1k"),
+    "vit_small_patch16_224": (224, True, "timm/vit_small_patch16_224.augreg_in21k"),
+    "vit_small_patch16_384": (384, True, "timm/vit_small_patch16_384.augreg_in21k"),
+    "botnet50ts_256": (256, True, ""),
+}
+# The tags of the pretrained weights timm has for the models above.
+TAGS = {"a1_in1k", "augreg_in21k"}
+
+
 @dataclass
 class Table:
-    """A 3LC table as ``run_job`` reads it: its project, and its newest revision or what finding it raises."""
+    """A 3LC table as the plan reads it: its project, columns, classes, labels and sample weights, and its newest
+    revision or what finding it raises.
+
+    The default is a table of 48 images in three named classes.
+    """
 
     url: str
-    project_name: str
-    newest: str | BaseException
+    project_name: str = "Pets"
+    newest: str | BaseException = ""
+    columns: list[str] = field(default_factory=lambda: ["image", "label", "weight"])
+    classes: list[str] = field(default_factory=lambda: list(CLASSES))
+    labels: list[int] = field(default_factory=lambda: [0, 1, 2] * 16)
+    weights: list[float] | None = None
+
+    def __len__(self) -> int:
+        return len(self.labels)
 
     def latest(self) -> Table:
         if isinstance(self.newest, BaseException):
             raise self.newest
-        return Table(self.newest, self.project_name, self.newest)
+        return replace(self, url=self.newest or self.url)
+
+    @property
+    def weights_column_name(self) -> str | None:
+        return "weight" if self.weights is not None else None
+
+    def get_column_as_pyarrow_array(self, name: str) -> Any:
+        values = {"label": self.labels, "weight": self.weights}[name]
+        if values is None:
+            raise KeyError(name)
+        return SimpleNamespace(to_pylist=lambda: list(values))
+
+
+def detected(table: Table) -> SimpleNamespace:
+    """What the SDK's modality detection finds in a fake table: its image column, its labels and their names."""
+    labelled = "label" in table.columns
+    return SimpleNamespace(
+        modality="classification" if labelled else "unknown",
+        image_column="image" if "image" in table.columns else None,
+        label_column="label" if labelled else None,
+        class_names={str(number): name for number, name in enumerate(table.classes)} if labelled else {},
+    )
+
+
+def fake_timm() -> ModuleType:
+    """timm as the plan reads it: whether it knows a model, and the model's pretrained settings."""
+
+    def get_pretrained_cfg(name: str) -> Any:
+        architecture, _, tag = name.partition(".")
+        if tag and tag not in TAGS:
+            msg = f"Invalid pretrained tag ({tag}) for {architecture}."
+            raise RuntimeError(msg)
+        size, fixed, weights = MODELS[architecture]
+        return SimpleNamespace(
+            input_size=(3, size, size), fixed_input_size=fixed, hf_hub_id=weights or None, url="", file=None
+        )
+
+    timm = ModuleType("timm")
+    vars(timm).update(
+        is_model=lambda name: name.partition(".")[0] in MODELS,
+        models=SimpleNamespace(get_pretrained_cfg=get_pretrained_cfg),
+    )
+    return timm
+
+
+@dataclass
+class Run:
+    """The run the stand-in trainer makes: its parameters and statuses."""
+
+    url: str = RUN
+    parameters: dict[str, Any] = field(default_factory=dict)
+    statuses: list[str] = field(default_factory=list)
+
+    def set_parameters(self, values: dict[str, Any]) -> None:
+        self.parameters.update(values)
+
+    def set_status_cancelled(self) -> None:
+        self.statuses.append("cancelled")
 
 
 @dataclass
@@ -75,17 +158,22 @@ class Trainer:
     """What the stand-in trainer was handed, and how it behaves.
 
     Attributes:
-        calls: One entry per training or collection: ``mode``, the ``tables`` and ``params`` ``run_job`` handed
-            it, and the ``aliases`` registered while it ran.
+        calls: One entry per training or collection: ``mode``, the ``plan``, the ``run_name`` and ``root_url`` the
+            job handed it, and the ``aliases`` registered while it ran.
+        runs: The runs it made.
+        tables: The tables there are, by URL; any other URL is a default table (see :class:`Table`) in
+            ``project``, except one ending in ``-gone``, which can't be opened.
         aliases: The URL aliases registered with ``tlc``, by token.
         latest: The newest revision of a table, by URL, or what finding it raises; a table not listed is its
             own newest revision.
-        project: The project every table is in.
+        project: The project of the default tables.
         between_batches: Called after each training batch, e.g. to stop the job part-way.
         failure: Raised by the trainer after its first batch.
     """
 
     calls: list[dict[str, Any]] = field(default_factory=list)
+    runs: list[Run] = field(default_factory=list)
+    tables: dict[str, Table] = field(default_factory=dict)
     aliases: dict[str, str] = field(default_factory=dict)
     latest: dict[str, str | BaseException] = field(default_factory=dict)
     project: str = "Pets"
@@ -93,7 +181,11 @@ class Trainer:
     failure: BaseException | None = None
 
     def open_table(self, url: str) -> Table:
-        return Table(url, self.project, self.latest.get(url, url))
+        if url.endswith("-gone"):
+            msg = f"No table at {url}"
+            raise FileNotFoundError(msg)
+        table = self.tables[url] if url in self.tables else Table(url, self.project)
+        return replace(table, newest=self.latest.get(url, table.newest))
 
     def register_url_alias(self, *, token: str, path: str, force: bool = False) -> None:
         self.aliases[token] = path
@@ -101,17 +193,27 @@ class Trainer:
     def unregister_url_alias(self, *, token: str) -> None:
         self.aliases.pop(token, None)
 
-    def train(self, tables: dict[str, Any], params: dict[str, Any], callbacks: dict[str, Any]) -> dict[str, Any]:
-        """Train as the trainer reports it: two training batches and one validation batch per epoch, then the
-        epoch's metrics, and the collection on the best model after the last epoch."""
+    def _started(self, mode: str, plan: Any, run_name: str, root_url: str, callbacks: dict[str, Any]) -> Run:
         self.calls.append({
-            "mode": "train",
-            "tables": dict(tables),
-            "params": dict(params),
+            "mode": mode,
+            "plan": plan,
+            "run_name": run_name,
+            "root_url": root_url,
             "aliases": dict(self.aliases),
         })
+        run = Run()
+        self.runs.append(run)
+        callbacks["on_run"](run)
+        return run
+
+    def train(self, plan: Any, run_name: str, root_url: str, callbacks: dict[str, Any]) -> Any:
+        """Train as the trainer reports it: the run, then two training batches and one validation batch per epoch,
+        then the epoch's metrics, and the collection on the best model after the last epoch."""
+        from tlc_plugin_timm.plan import Outcome
+
+        run = self._started("train", plan, run_name, root_url, callbacks)
         on_epoch, on_status, cancelled = callbacks["on_epoch"], callbacks["on_status"], callbacks["is_cancelled"]
-        epochs = int(params.get("epochs", 10))
+        epochs = plan.request.epochs
         on_status("Starting training...")
         for epoch in range(1, epochs + 1):
             for batch in (1, 2):
@@ -122,7 +224,8 @@ class Trainer:
                     raise self.failure
                 if cancelled():
                     on_status(f"Training stopped at epoch {epoch}/{epochs}")
-                    return {"run_url": RUN, "final_metrics": {}}
+                    run.set_status_cancelled()
+                    return Outcome(run)
             on_epoch(epoch, epochs, {"phase": "val", "batch": 1, "total_batches": 1, "batch_frac": 1.0})
             on_epoch(
                 epoch,
@@ -130,30 +233,30 @@ class Trainer:
                 {"train_loss": 0.5, "val_loss": 0.6, "val_acc": 80.0 + epoch, "train_acc": 85.0, "lr": 0.001},
             )
         on_status(f"Collecting per-sample metrics (epoch {epochs})...")
-        return {"run_url": RUN, "final_metrics": {"best_val_acc": 80.0 + epochs, "best_epoch": epochs}}
+        best = {"best_val_acc": 80.0 + epochs, "best_epoch": epochs}
+        return Outcome(run, {**best, "train_loss": 0.5, "val_loss": 0.6})
 
-    def collect(self, tables: dict[str, Any], params: dict[str, Any], callbacks: dict[str, Any]) -> dict[str, Any]:
-        """Collect as the trainer reports it: one pass over the tables, then the run completed."""
-        self.calls.append({
-            "mode": "collect",
-            "tables": dict(tables),
-            "params": dict(params),
-            "aliases": dict(self.aliases),
-        })
+    def collect(self, plan: Any, run_name: str, root_url: str, callbacks: dict[str, Any]) -> Any:
+        """Collect as the trainer reports it: the run, one pass over the tables, then the run completed."""
+        from tlc_plugin_timm.plan import Outcome
+
+        run = self._started("collect", plan, run_name, root_url, callbacks)
         callbacks["on_status"]("Collecting per-sample metrics...")
         callbacks["on_status"](f"Collection completed: {RUN}")
-        return {"run_url": RUN, "final_metrics": {}}
+        return Outcome(run)
 
 
 @pytest.fixture
 def trainer(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Trainer:
-    """The fakes in place: ``tlc`` (its tables and URL aliases) and the trainer module, and an empty legacy
-    preset folder.
+    """The fakes in place: ``tlc`` (its tables and URL aliases), the SDK's detection of a table's columns, timm's
+    model list and the trainer module, and an empty legacy preset folder.
 
     The store moves the files of its legacy folder into itself when it is first made empty, and the folder is
     computed when ``config_store`` is imported, so it is pointed at an empty folder here: a real
     ``~/.3lc-training/timm-configs`` would otherwise be emptied into the test's store.
     """
+    from tlc_plugin_sdk.shared import modality
+
     from tlc_plugin_timm import config_store
 
     world = Trainer()
@@ -167,6 +270,8 @@ def trainer(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Trainer:
         ),
     )
     monkeypatch.setitem(sys.modules, "tlc", tlc)
+    monkeypatch.setitem(sys.modules, "timm", fake_timm())
+    monkeypatch.setattr(modality, "detect_modality_from_table", detected)
     trainer = ModuleType("tlc_plugin_timm.trainer")
     vars(trainer).update(train=world.train, collect=world.collect)
     monkeypatch.setitem(sys.modules, "tlc_plugin_timm.trainer", trainer)

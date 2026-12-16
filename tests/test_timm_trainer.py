@@ -8,7 +8,8 @@ the trainer writes to it are fakes: a few small images in two classes, and a run
 
 The model is ``resnet18`` started from a checkpoint the test writes, never a download. Its classifier always
 answers the first class, and the learning rate is zero unless a test says otherwise, so every epoch validates
-alike: the best epoch is the first, which lets a test place it on or off a collection schedule.
+alike: the best epoch is the first, which lets a test place it on or off a collection schedule. The plan is made
+here as the check would make it for these tables: the trainer's part starts where the plan ends.
 """
 
 from __future__ import annotations
@@ -26,6 +27,8 @@ timm = pytest.importorskip("timm")
 from PIL import Image  # noqa: E402  (after the skips: Pillow comes with torchvision)
 
 from tlc_plugin_timm import trainer as timm_trainer  # noqa: E402
+from tlc_plugin_timm.plan import Outcome, Plan  # noqa: E402
+from tlc_plugin_timm.request import TimmRequest  # noqa: E402
 
 TRAIN = "/data/pets/train"
 VAL = "/data/pets/val"
@@ -118,10 +121,15 @@ class World:
     logged: list[dict[str, Any]] = field(default_factory=list)
     status: list[str] = field(default_factory=list)
     epochs: list[tuple[int, int, dict[str, Any]]] = field(default_factory=list)
+    found: list[tuple[str, int]] = field(default_factory=list)
     stop_after_batches: int | None = None
+    refuse_runs: bool = False
 
     def init(self, **kwargs: Any) -> Run:
         self.inits.append(kwargs)
+        if self.refuse_runs:
+            msg = "The project root is not writable"
+            raise PermissionError(msg)
         run = Run(str(self.home / "runs" / f"run-{len(self.runs) + 1}"))
         self.runs.append(run)
         return run
@@ -139,7 +147,15 @@ class World:
             batches = sum(1 for _, _, metrics in self.epochs if metrics.get("phase") == "train")
             return self.stop_after_batches is not None and batches >= self.stop_after_batches
 
-        return {"on_epoch": on_epoch, "on_status": self.status.append, "is_cancelled": is_cancelled}
+        def on_run(run: Run) -> None:
+            self.found.append((run.url, len(self.epochs)))
+
+        return {
+            "on_run": on_run,
+            "on_epoch": on_epoch,
+            "on_status": self.status.append,
+            "is_cancelled": is_cancelled,
+        }
 
     def batches(self, phase: str) -> list[tuple[int, int, int]]:
         """The batch reports of a phase: epoch, batch and batches in the epoch."""
@@ -186,61 +202,61 @@ def _checkpoint(tmp_path: Path, classes: int = 2, answer: int = 0) -> str:
     return str(path)
 
 
-def _params(tmp_path: Path, **changes: Any) -> dict[str, Any]:
-    """The parameters as ``run_job`` hands them for today's page's defaults, on small, fast settings."""
-    return {
-        "epochs": "2",
-        "batch_size": "4",
-        "num_workers": "0",
-        "image_size": "32",
-        "lr": "0",
-        "weight_decay": "0.0001",
-        "optimizer": "adamw",
-        "scheduler": "cosine",
-        "warmup_epochs": "1",
-        "auto_augment": "rand-m9-mstd0.5",
-        "reprob": "0.0",
-        "mixup_alpha": "0.0",
-        "cutmix_alpha": "0.0",
-        "hflip": True,
-        "color_jitter": True,
-        "image_embeddings_dim": "0",
-        "image_embeddings_reducer": "umap",
-        "write_full_embeddings": False,
-        "collection_epoch_start": "",
-        "collection_interval": "1",
-        "collect_loss": True,
-        "sampling_weights": False,
-        "exclude_zero_weight_training": False,
-        "collection_val_only": False,
-        "collection_disable": False,
-        "copy_model_to_run": True,
+def _request(tmp_path: Path, **changes: Any) -> TimmRequest:
+    """A request on small, fast settings: two epochs of batches of four, at 32px, without loader processes."""
+    values: dict[str, Any] = {
+        "train_table_url": TRAIN,
+        "val_table_url": VAL,
+        "model_name": "resnet18",
         "pretrained_model_url": _checkpoint(tmp_path),
-        "_project_name": "Pets",
-        "_project_root_url": str(tmp_path / "root"),
-        "_run_name": "first",
-        "_task_type": "classification",
-        "_image_column": "image",
-        "_label_column": "label",
-        "_model_name": "resnet18",
+        "epochs": 2,
+        "batch": 4,
+        "workers": 0,
+        "imgsz": 32,
+        "warmup_epochs": 1,
+        "image_embeddings_dim": 0,
         **changes,
     }
+    # The model refuses a rate of zero; the trainer runs any it is given.
+    lr0 = values.pop("lr0", 0.0)
+    return TimmRequest.model_validate(values).model_copy(update={"lr0": lr0})
 
 
-def _train(world: World, tmp_path: Path, tables: dict[str, Any] | None = None, **changes: Any) -> dict[str, Any]:
-    tables = tables or {"train": TRAIN, "val": VAL}
-    return timm_trainer.train(tables, _params(tmp_path, **changes), world.callbacks())
+def _plan(world: World, tmp_path: Path, **changes: Any) -> Plan:
+    """The plan the check makes of the request for the world's tables: two classes from the value map."""
+    request = _request(tmp_path, **changes)
+    train = world.tables[TRAIN]
+    classes = list(train.value_map.values())
+    return Plan(
+        request=request,
+        train=train,
+        val=world.tables[VAL] if request.val_table_url else None,
+        image_column="image",
+        label_column="label",
+        classes=classes,
+        num_classes=len(classes) or max(row["label"] for row in train.rows) + 1,
+        model_size=224,
+        weights="from the checkpoint",
+        rows=len(train),
+        project="Pets",
+    )
 
 
-def _collect(world: World, tmp_path: Path, **changes: Any) -> dict[str, Any]:
-    return timm_trainer.collect({"train": TRAIN, "val": VAL}, _params(tmp_path, **changes), world.callbacks())
+def _train(world: World, tmp_path: Path, *, name: str = "first", root: str = "root", **changes: Any) -> Outcome:
+    root_url = str(tmp_path / root) if root else ""
+    return timm_trainer.train(_plan(world, tmp_path, **changes), name, root_url, world.callbacks())
+
+
+def _collect(world: World, tmp_path: Path, *, name: str = "first", root: str = "root", **changes: Any) -> Outcome:
+    plan = _plan(world, tmp_path, mode="collect", **changes)
+    return timm_trainer.collect(plan, name, str(tmp_path / root) if root else "", world.callbacks())
 
 
 PREDICTIONS = ["confidence", "loss", "predicted"]
 
 
 def test_train_trains_collects_the_best_model_and_saves_it_to_the_run(world: World, tmp_path: Path) -> None:
-    result = _train(world, tmp_path, image_embeddings_dim="2")
+    outcome = _train(world, tmp_path, image_embeddings_dim=2)
 
     assert world.inits == [
         {
@@ -251,7 +267,12 @@ def test_train_trains_collects_the_best_model_and_saves_it_to_the_run(world: Wor
         }
     ]
     run = world.run
-    assert result == {"run_url": run.url, "final_metrics": {"best_val_acc": 50.0, "best_epoch": 1}}
+    # The run is reported as soon as it is made, before the first epoch.
+    assert world.found == [(run.url, 0)]
+    assert outcome.run is run
+    assert (outcome.metrics["best_val_acc"], outcome.metrics["best_epoch"]) == (50.0, 1)
+    assert set(outcome.metrics) == {"best_val_acc", "best_epoch", "train_loss", "val_loss"}
+    assert outcome.metrics["val_loss"] == world.ends()[-1]["val_loss"]
     # Eight rows in batches of four, the last batch dropped when short; four validation rows in one batch.
     assert world.batches("train") == [(1, 1, 2), (1, 2, 2), (2, 1, 2), (2, 2, 2)]
     assert world.batches("val") == [(1, 1, 1), (2, 1, 1)]
@@ -277,13 +298,13 @@ def test_train_trains_collects_the_best_model_and_saves_it_to_the_run(world: Wor
     assert run.parameters == {
         "model_name": "resnet18",
         "model_path": "model/best_model.pt",
-        "model_source": _params(tmp_path)["pretrained_model_url"],
+        "model_source": _request(tmp_path).pretrained_model_url,
     }
     assert "Restored best model from epoch 1 (val_acc=50.00%)" in world.status
 
 
 def test_collect_runs_the_checkpoint_on_both_tables(world: World, tmp_path: Path) -> None:
-    result = _collect(world, tmp_path)
+    outcome = _collect(world, tmp_path)
 
     assert world.inits == [
         {
@@ -294,7 +315,8 @@ def test_collect_runs_the_checkpoint_on_both_tables(world: World, tmp_path: Path
         }
     ]
     run = world.run
-    assert result == {"run_url": run.url, "final_metrics": {}}
+    assert world.found == [(run.url, 0)]
+    assert (outcome.run, outcome.metrics) == (run, {})
     assert world.epochs == []
     assert run.metrics == [
         {"table": TRAIN, "columns": PREDICTIONS, "rows": {8}, "schema": ["predicted"], "constants": None},
@@ -313,16 +335,31 @@ def test_collect_refuses_a_checkpoint_for_another_class_count(world: World, tmp_
     assert world.inits == []
 
 
+def test_a_run_that_cannot_be_made_fails_before_training(world: World, tmp_path: Path) -> None:
+    # Training on without a run would keep nothing: no metrics, no model.
+    world.refuse_runs = True
+    with pytest.raises(PermissionError):
+        _train(world, tmp_path)
+    with pytest.raises(PermissionError):
+        _collect(world, tmp_path)
+    assert (world.epochs, world.found) == ([], [])
+
+
 def test_a_run_without_a_root_or_a_name_leaves_them_to_tlc(world: World, tmp_path: Path) -> None:
-    _train(world, tmp_path, epochs="1", _project_root_url="", _run_name="")
-    _collect(world, tmp_path, _project_root_url="", _run_name="")
+    _train(world, tmp_path, epochs=1, name="", root="")
+    _collect(world, tmp_path, name="", root="")
     assert [(init["root_url"], init["run_name"]) for init in world.inits] == [(None, None)] * 2
+
+
+def test_without_an_image_size_the_models_own_is_used(world: World, tmp_path: Path) -> None:
+    _train(world, tmp_path, epochs=1, imgsz=None)
+    assert "Transforms: train=Compose, image_size=224" in world.status
 
 
 def test_without_a_validation_table_train_validates_and_collects_on_the_training_table(
     world: World, tmp_path: Path
 ) -> None:
-    _train(world, tmp_path, tables={"train": TRAIN, "val": None})
+    _train(world, tmp_path, val_table_url="")
 
     assert "No validation table — using train table for validation." in world.status
     assert world.batches("val") == [(1, 1, 2), (1, 2, 2), (2, 1, 2), (2, 2, 2)]
@@ -336,7 +373,7 @@ def test_val_only_collection_collects_on_the_validation_table(world: World, tmp_
 
 def test_periodic_collection_tags_each_pass_with_its_epoch(world: World, tmp_path: Path) -> None:
     # Every epoch from the second, but never the last: the pass after training collects the best model.
-    _train(world, tmp_path, epochs="3", collection_epoch_start="2", collection_interval="1")
+    _train(world, tmp_path, epochs=3, collection_epoch_start=2, collection_epoch_interval=1)
 
     assert [metrics["constants"] for metrics in world.run.metrics] == [{"epoch": 2}] * 2 + [{"epoch": 1}] * 2
     assert world.run.statuses == ["collecting", "completed"]
@@ -345,7 +382,7 @@ def test_periodic_collection_tags_each_pass_with_its_epoch(world: World, tmp_pat
 def test_a_run_whose_best_epoch_a_periodic_pass_collected_is_completed(world: World, tmp_path: Path) -> None:
     # Every epoch from the first but the last: the best epoch (the first) is collected while training, so the
     # pass after training is left out.
-    _train(world, tmp_path, epochs="3", collection_epoch_start="1", collection_interval="1")
+    _train(world, tmp_path, epochs=3, collection_epoch_start=1, collection_epoch_interval=1)
 
     assert [metrics["constants"] for metrics in world.run.metrics] == [{"epoch": 1}] * 2 + [{"epoch": 2}] * 2
     assert world.run.statuses == ["completed"]
@@ -353,12 +390,12 @@ def test_a_run_whose_best_epoch_a_periodic_pass_collected_is_completed(world: Wo
 
 
 def test_disable_collection_still_makes_completes_and_keeps_the_run(world: World, tmp_path: Path) -> None:
-    result = _train(world, tmp_path, collection_disable=True, collection_epoch_start="1")
+    outcome = _train(world, tmp_path, collection_disable=True, collection_epoch_start=1)
 
     # Only the per-sample collection is left out: the run gets each epoch's metrics and the best model.
     assert len(world.inits) == 1
     run = world.run
-    assert result["run_url"] == run.url
+    assert outcome.run is run
     assert run.metrics == []
     assert len(world.logged) == 2
     assert run.statuses == ["completed"]
@@ -366,7 +403,7 @@ def test_disable_collection_still_makes_completes_and_keeps_the_run(world: World
 
 
 def test_plateau_warms_up_then_holds_the_rate_while_the_loss_has_not_stalled(world: World, tmp_path: Path) -> None:
-    _train(world, tmp_path, epochs="3", lr="0.001", warmup_epochs="2", scheduler="plateau")
+    _train(world, tmp_path, epochs=3, lr0=0.001, warmup_epochs=2, scheduler="plateau")
 
     # Each epoch reports the rate the next one trains at: the warmup's ramp from a tenth, then the full rate.
     assert [metrics["lr"] for metrics in world.ends()] == [0.00055, 0.001, 0.001]
@@ -385,17 +422,18 @@ def test_plateau_cuts_the_rate_once_the_validation_loss_stalls() -> None:
 
 
 def test_trivialaugment_trains_with_torchvisions_policy(world: World, tmp_path: Path) -> None:
-    result = _train(world, tmp_path, epochs="1", auto_augment="trivialaugment")
+    outcome = _train(world, tmp_path, epochs=1, auto_augment="trivialaugment")
 
-    assert result["final_metrics"] == {"best_val_acc": 50.0, "best_epoch": 1}
+    assert (outcome.metrics["best_val_acc"], outcome.metrics["best_epoch"]) == (50.0, 1)
     assert world.run.statuses == ["collecting", "completed"]
-    # The training view's transform: the crop and flip, the policy, then the tensor steps.
-    stages = world.tables[TRAIN].views[0].transform.transform.transforms
+    # The training view's transform (the training table's second view, after the one without augmentation): the
+    # crop and flip, the policy, then the tensor steps.
+    stages = world.tables[TRAIN].views[1].transform.transform.transforms
     assert [type(stage).__name__ for stage in stages] == ["Compose", "TrivialAugmentWide", "Compose"]
 
 
 def test_a_checkpoint_for_another_class_count_trains_a_new_classifier(world: World, tmp_path: Path) -> None:
-    _train(world, tmp_path, epochs="1", pretrained_model_url=_checkpoint(tmp_path, classes=5))
+    _train(world, tmp_path, epochs=1, pretrained_model_url=_checkpoint(tmp_path, classes=5))
 
     # The new classifier starts from random weights, so what it scores varies; that the epoch ran is the point.
     assert "The checkpoint's classifier has another class count: training a new one (fc.weight, fc.bias)" in (
@@ -410,30 +448,30 @@ def test_a_run_that_never_validates_above_zero_keeps_its_first_epoch(world: Worl
     # is the first with the highest accuracy, 0% too.
     for table in world.tables.values():
         table.value_map = {**CLASSES, 2: "bird"}
-    result = _train(world, tmp_path, pretrained_model_url=_checkpoint(tmp_path, classes=3, answer=2))
+    outcome = _train(world, tmp_path, pretrained_model_url=_checkpoint(tmp_path, classes=3, answer=2))
 
     run = world.run
     assert [metrics["val_acc"] for metrics in world.ends()] == [0.0, 0.0]
-    assert result["final_metrics"] == {"best_val_acc": 0.0, "best_epoch": 1}
+    assert (outcome.metrics["best_val_acc"], outcome.metrics["best_epoch"]) == (0.0, 1)
     assert "Restored best model from epoch 1 (val_acc=0.00%)" in world.status
     assert [metrics["constants"] for metrics in run.metrics] == [{"epoch": 1}] * 2
     assert run.statuses == ["collecting", "completed"]
     assert (Path(run.url) / "model" / "best_model.pt").is_file()
 
 
-def test_labels_without_a_value_map_count_classes_from_the_largest_label(world: World, tmp_path: Path) -> None:
+def test_classes_the_plan_counted_from_the_label_values_train_as_from_a_value_map(world: World, tmp_path: Path) -> None:
     for table in world.tables.values():
         table.value_map = {}
-    _train(world, tmp_path, epochs="1")
-    assert "Inferred 2 classes from label values" in world.status
+    outcome = _train(world, tmp_path, epochs=1)
+    assert (outcome.metrics["best_val_acc"], outcome.metrics["best_epoch"]) == (50.0, 1)
 
 
 def test_a_stop_marks_the_run_cancelled_and_keeps_nothing(world: World, tmp_path: Path) -> None:
     world.stop_after_batches = 1
-    result = _train(world, tmp_path)
+    outcome = _train(world, tmp_path)
 
     run = world.run
-    assert result == {"run_url": run.url, "final_metrics": {"best_val_acc": 0.0, "best_epoch": 0}}
+    assert (outcome.run, outcome.metrics) == (run, {})
     assert world.batches("train") == [(1, 1, 2)]
     assert "Training stopped at epoch 1/2" in world.status
     assert run.statuses == ["cancelled"]

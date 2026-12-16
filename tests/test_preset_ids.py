@@ -1,7 +1,7 @@
 # Copyright 2026 3LC Inc.
 # SPDX-License-Identifier: Apache-2.0
-"""A preset's id names a file in the plugin's preset store and nowhere else: the save route, and a job that reads
-a preset or stamps its last run, take no other id."""
+"""A preset's id names a file in the plugin's preset store and nowhere else: the save route, and a job that stamps
+its preset's last run, take no other id."""
 
 from __future__ import annotations
 
@@ -56,17 +56,14 @@ def test_the_save_route_refuses_an_id_that_names_a_file_outside_the_store(
     assert [config["name"] for config in harness.get("/configs").json()] == ["Renamed"]
 
 
-def test_a_job_reads_no_preset_outside_the_store(harness: PluginHarness, trainer: Trainer, foreign: Path) -> None:
+def test_a_job_refuses_a_preset_id_outside_the_store(harness: PluginHarness, trainer: Trainer, foreign: Path) -> None:
+    refused = "config_id: This is not the id of a saved preset: leave it empty"
     events = harness.run_job({"config_id": FOREIGN, "project_name": "Pets"})
+    assert refused in events[-1]["message"]
 
-    assert events[-1] == {"event": "error", "message": "Config not found", "job_id": "job-1"}
-    assert trainer.calls == []
-
-
-def test_a_job_stamps_no_last_run_outside_the_store(harness: PluginHarness, trainer: Trainer, foreign: Path) -> None:
+    # Stamping its last run would read the other plugin's file and save what of it fits as a preset of timm's.
     events = harness.run_job({"config_id": FOREIGN, "project_config": {**FORM, "id": FOREIGN}})
-
-    assert events[-1]["event"] == "done"
-    # Stamping it would read the other plugin's file and save what of it fits as a preset of timm's.
+    assert events[-1] == {"event": "error", "message": refused, "job_id": "job-1"}
+    assert trainer.calls == []
     assert harness.get("/configs").json() == []
     assert json.loads(foreign.read_text()) == FOREIGN_FILE

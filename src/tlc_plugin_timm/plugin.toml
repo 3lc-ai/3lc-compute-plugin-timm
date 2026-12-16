@@ -33,11 +33,20 @@ entrypoint = "tlc_plugin_timm:TimmPlugin"
 provision_extra = "timm"
 requires_gpu = true
 training = true
-# Dotted keys into the run body naming the data a run reads, so the Hub can ask where that data
-# is for the chosen machine before the run starts. The tables bring their own aliases; the
-# pretrained checkpoint is a file or URL the host may rewrite to a copy for this run only.
+# Keys of the run body naming the data a run reads, so the Hub can ask where that data is for the
+# chosen machine before the run starts. The tables bring their own aliases; the pretrained
+# checkpoint is a file or URL the host may rewrite to a copy for this run only. The page sends
+# them nested under project_config, the Assistant's tool at the top; Compute skips a key a body
+# lacks.
 data_inputs = [
+    "train_table_url",
+    "val_table_url",
+    "pretrained_model_url",
     "project_config.train_table_url",
     "project_config.val_table_url",
     "project_config.params.pretrained_model_url",
 ]
+
+[mcp]
+# Written from TimmRequest by `python -m tlc_plugin_sdk.mcp src/tlc_plugin_timm`; a test keeps it current.
+tools = "mcp-tools.json"

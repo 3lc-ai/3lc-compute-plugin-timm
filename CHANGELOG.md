@@ -10,6 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Derive the output project when the primary table changes; keep same-project settings, reset defaults across projects with Undo, and preserve explicit saved presets.
 
 
+### Added
+
+- **The Assistant can train and collect with timm.** The plugin offers the tool `train_timm`, made from the
+  request a job runs with: the tables, the model, the mode and each training setting with its range and
+  choices. Its answer names the run as soon as it exists, and once training ends its best validation
+  accuracy and last losses.
+
 ### Changed
 
 - Accepts plugin SDK 0.6 (`3lc-compute-plugin-sdk<0.7.0`), so the plugin's workers get SDK 0.6's
@@ -69,6 +76,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   worker applies the answer around the job. An override saved with an older config is ignored.
 
 
+#### Starting a job
+
+- **A start is checked before it is queued**, and one the job can't run is refused with a sentence per
+  field, which the page shows after "Not started:", with Start ready again. Refused: a value outside the
+  range or choices its field offers (Batch above 512, a Learning Rate of 0, which the job used to take as
+  typed); a table that can't be opened, or its latest revision with Use Latest (training went on with the
+  revision given); a table without an image column; Train on a table without labels, or with labels that
+  aren't class numbers; a validation table without the training table's image and label columns; a model
+  timm doesn't know, or weights timm has no such tag for (a `hf-hub:` or `local-dir:` model passes); an
+  Image Size other than the one a fixed-size model takes; fewer rows to train on than one Batch; a Project
+  other than the one the job was started for.
+- **A start carries the form.** 0.2.0 to 0.2.4's pages sent only the selected preset's id, and the job
+  read the preset from the worker's store; such a start is refused. A job queued by one of them before
+  the update fails: start it again from the page.
+- **An empty Image Size is the model's own input size.** The job failed on an empty one.
+- **The job's card says what it runs.** Its title names the preset, the run, the model and Collect; a
+  metric card follows each loss, accuracy and learning rate an epoch reports; and when it ends, it says
+  what it trained or collected, with the best validation accuracy and its epoch. The run records the request it ran as `3LC/form`, with the
+  tables' resolved revisions.
+- **A training job whose run can't be made fails before training**, where it trained on with no run to
+  keep the model or the metrics in.
+- **A job that fails says what to do**: "Training ran out of memory: lower Batch or Image Size", or to
+  try again and see the Compute Service's log, where the trace is. It said the error's own text.
+- **The job's fields have the names the YOLO plugin uses**: `workers`, `batch`, `imgsz`, `lr0`, `erasing`,
+  `collection_epoch_interval`, `image_embeddings_keep_full`, `project` and `run`. The page and saved
+  presets keep their names; a job reads both.
+
 #### Other changes
 - Lock the staged 3lc 3.5.0.dev149866 and SDK 0.5.0.20261007121635.34.1; require the staged core
   directly (`3lc>=3.5.0.dev149866,<4.0.0`, also the floor of the `3lc[pacmap,umap]` extra) and resolve
@@ -118,8 +152,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A preset's id names a file in the preset store and nowhere else.** Saving a preset under an id with
   `/` or `..` wrote its file outside the store, and a job given such an id read its settings from
   there, or stamped its last run by saving what of the file fitted as a timm preset. The save is
-  refused (400), and the job reads and writes no such file: "Config not found" when it has no
-  inline settings.
+  refused (400), and so is a start with such an id.
 - **A run no longer sends the previous table's task and columns.** When the train table changed, the
   task and the image and label columns detected for the table before stayed in the form until
   detection answered, and for good when it failed, so a run started meanwhile read the new table by

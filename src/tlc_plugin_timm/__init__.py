@@ -108,7 +108,7 @@ class TimmPlugin(ComputePlugin):
 
         from tlc_plugin_sdk.shared.generic_job import epoch_progress
 
-        from tlc_plugin_timm.config_store import config_store
+        from tlc_plugin_timm.config_store import PRESET_ID, config_store
 
         params_in = ctx.params
         config_id = str(params_in.get("config_id", "") or "").strip()
@@ -118,7 +118,7 @@ class TimmPlugin(ComputePlugin):
         # self-contained (SDK guide, "Run-body conventions for remote workers"). The
         # store lookup stays as the fallback for older fragments / direct API calls.
         config = _config_from_inline(params_in.get("project_config"), log=ctx.log)
-        if config is None and config_id:
+        if config is None and PRESET_ID.fullmatch(config_id):
             config = config_store().get_config(config_id)
         if config is None:
             ctx.fail("Config not found" if config_id else "project_config is required")
@@ -208,10 +208,15 @@ class TimmPlugin(ComputePlugin):
                 },
             )
 
-            # Generic panel — percent + label only (no epoch/loss/phase leakage).
+            # Generic panel — percent + label only (no epoch/loss/phase leakage). The bar follows the
+            # training batches; validation counts its own batches from 0 to 1, so it holds the bar at
+            # the epoch's end and names itself in the label.
+            phase = metrics.get("phase")
             progress_raw: dict[str, Any] = {
                 "epoch": epoch,
                 "total_epochs": total_epochs,
+                "batch_frac": metrics.get("batch_frac", 1.0) if phase == "train" else 1.0,
+                "phase": "Validating" if phase == "val" else "",
                 "metrics": merged,
                 "timing": timing,
             }
@@ -287,9 +292,11 @@ class TimmPlugin(ComputePlugin):
                 ctx.progress(percent=100.0, label="Done")
 
             # Best-effort bookkeeping: on a remote worker the store exists but is empty (the
-            # config arrived inline) — it must not fail the finished job.
-            with contextlib.suppress(Exception):
-                config_store().update_last_run(config.id)
+            # config arrived inline) — it must not fail the finished job. An id that is not a
+            # preset's would name a file outside the store.
+            if PRESET_ID.fullmatch(str(config.id or "")):
+                with contextlib.suppress(Exception):
+                    config_store().update_last_run(config.id)
 
         except Exception:
             # Propagates to the SDK worker, which reports it as the terminal `error`

@@ -20,6 +20,13 @@ from torch.utils.data import DataLoader, Dataset
 
 logger = logging.getLogger(__name__)
 
+# The warmup ramps the learning rate linearly from this fraction of it to the full rate.
+WARMUP_START_FACTOR = 0.1
+# Scheduler "Plateau" multiplies the rate by this factor once the validation loss has not fallen for this many
+# epochs (ReduceLROnPlateau's defaults, which timm's plateau scheduler shares).
+PLATEAU_FACTOR = 0.1
+PLATEAU_PATIENCE = 10
+
 
 def _to_bool(val: Any) -> bool:
     """Convert param value to bool (handles string 'true'/'false' from form)."""
@@ -101,6 +108,7 @@ def train(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, A
     import timm
     import timm.data
     import tlc
+    import torchvision.transforms
 
     on_epoch = callbacks.get("on_epoch", lambda *a: None)
     on_status = callbacks.get("on_status", lambda m: None)
@@ -217,7 +225,7 @@ def train(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, A
             state = state["state_dict"]
         elif "model" in state:
             state = state["model"]
-        model.load_state_dict(state, strict=False)
+        model.load_state_dict(_without_mismatched_classifier(model, state, on_status), strict=False)
         on_status("Loaded pretrained weights successfully")
     else:
         model = timm.create_model(
@@ -233,14 +241,25 @@ def train(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, A
     data_config = timm.data.resolve_data_config(model.pretrained_cfg)
     data_config["input_size"] = (3, image_size, image_size)
 
+    # timm's transforms have no TrivialAugment policy, so torchvision's takes the place timm gives its own
+    # policies: after the crop and flip, before the tensor steps, and with no colour jitter.
+    trivial_augment = auto_augment == "trivialaugment"
     train_transform = timm.data.create_transform(
         **data_config,
         is_training=True,
-        auto_augment=auto_augment or None,
+        auto_augment=None if trivial_augment else auto_augment or None,
         re_prob=reprob,
         hflip=0.5 if hflip else 0.0,
-        color_jitter=0.4 if color_jitter else 0.0,
+        color_jitter=0.4 if color_jitter and not trivial_augment else 0.0,
+        separate=trivial_augment,
     )
+    if trivial_augment:
+        crop_and_flip, _, tensor_steps = train_transform
+        train_transform = torchvision.transforms.Compose([
+            crop_and_flip,
+            torchvision.transforms.TrivialAugmentWide(),
+            tensor_steps,
+        ])
     val_transform = timm.data.create_transform(**data_config, is_training=False)
 
     on_status(f"Transforms: train={train_transform.__class__.__name__}, image_size={image_size}")
@@ -315,19 +334,19 @@ def train(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, A
             on_status(f"Warning: could not create Mixup: {e}")
 
     # ── 3LC Run ──
+    # Made also when collection is disabled: it keeps each epoch's metrics and the best model.
     run = None
-    if not collection_disable:
-        try:
-            run = tlc.init(
-                project_name=project_name,
-                root_url=project_root_url,
-                run_name=run_name,
-                description=f"timm {model_name} training",
-            )
-            on_status(f"3LC Run created: {run_name}")
-            on_status(f"Run URL: {run.url}")
-        except Exception as e:
-            on_status(f"Warning: could not create 3LC Run: {e}")
+    try:
+        run = tlc.init(
+            project_name=project_name,
+            root_url=project_root_url,
+            run_name=run_name,
+            description=f"timm {model_name} training",
+        )
+        on_status(f"3LC Run created: {run_name}")
+        on_status(f"Run URL: {run.url}")
+    except Exception as e:
+        on_status(f"Warning: could not create 3LC Run: {e}")
 
     def _collect_at(collect_model: nn.Module, epoch_tag: int, *, update_status: bool) -> None:
         """Run a per-sample metrics collection pass on the given model.
@@ -427,7 +446,7 @@ def train(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, A
             break
 
         # Step scheduler
-        if scheduler is not None:
+        if scheduler is not None and not isinstance(scheduler, _PlateauAfterWarmup):
             scheduler.step()
 
         avg_train_loss = train_loss / max(train_total, 1)
@@ -471,6 +490,8 @@ def train(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, A
 
         avg_val_loss = val_loss / max(val_total, 1)
         val_acc = 100.0 * val_correct / max(val_total, 1)
+        if isinstance(scheduler, _PlateauAfterWarmup):
+            scheduler.step(avg_val_loss)
 
         # Epoch metrics
         metrics: dict[str, Any] = {
@@ -563,6 +584,7 @@ def train(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, A
                 on_status(f"Warning: metrics collection failed: {e}")
                 traceback.print_exc()
 
+        if run is not None:
             try:
                 run.set_status_completed()
                 on_status(f"Run completed: {run_url}")
@@ -605,6 +627,30 @@ def train(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, A
             "best_epoch": best_epoch,
         },
     }
+
+
+def _without_mismatched_classifier(
+    model: nn.Module, state: dict[str, Any], on_status: Callable[[str], None]
+) -> dict[str, Any]:
+    """The checkpoint's weights without its classifier's when their shapes differ from the model's.
+
+    A checkpoint trained on another number of classes then fine-tunes with a new classifier. Any other weight
+    whose shape differs still fails the load.
+    """
+    classifier = model.pretrained_cfg.get("classifier") or ()
+    prefixes = (classifier,) if isinstance(classifier, str) else tuple(classifier)
+    shapes = {key: value.shape for key, value in model.state_dict().items()}
+    dropped = [
+        key
+        for key, value in state.items()
+        if key in shapes
+        and getattr(value, "shape", shapes[key]) != shapes[key]
+        and any(key.startswith(f"{prefix}.") for prefix in prefixes)
+    ]
+    if not dropped:
+        return state
+    on_status(f"The checkpoint's classifier has another class count: training a new one ({', '.join(dropped)})")
+    return {key: value for key, value in state.items() if key not in dropped}
 
 
 def collect(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, Any]) -> dict[str, Any]:
@@ -1067,6 +1113,31 @@ def _create_optimizer(model: nn.Module, name: str, lr: float, weight_decay: floa
         return torch.optim.AdamW(params, lr=lr, weight_decay=weight_decay)
 
 
+class _PlateauAfterWarmup:
+    """The linear warmup, then ReduceLROnPlateau on the validation loss; stepped with each epoch's loss."""
+
+    def __init__(self, optimizer: torch.optim.Optimizer, warmup_epochs: int) -> None:
+        self._warmup_epochs = max(0, warmup_epochs)
+        self._warmup = (
+            torch.optim.lr_scheduler.LinearLR(
+                optimizer, start_factor=WARMUP_START_FACTOR, end_factor=1.0, total_iters=self._warmup_epochs
+            )
+            if self._warmup_epochs
+            else None
+        )
+        self._plateau = torch.optim.lr_scheduler.ReduceLROnPlateau(
+            optimizer, mode="min", factor=PLATEAU_FACTOR, patience=PLATEAU_PATIENCE
+        )
+        self._epochs = 0
+
+    def step(self, val_loss: float) -> None:
+        self._epochs += 1
+        if self._warmup is not None and self._epochs <= self._warmup_epochs:
+            self._warmup.step()
+        else:
+            self._plateau.step(val_loss)
+
+
 def _create_scheduler(
     optimizer: torch.optim.Optimizer,
     name: str,
@@ -1084,13 +1155,13 @@ def _create_scheduler(
         steps_per_epoch: Not used currently (schedulers step per-epoch).
 
     Returns:
-        A scheduler, or None for plateau.
+        A scheduler stepped once per epoch: "plateau"'s with the epoch's validation loss.
 
     """
     name = name.lower()
 
     if name == "plateau":
-        return None  # ReduceLROnPlateau needs val loss — skip for now
+        return _PlateauAfterWarmup(optimizer, warmup_epochs)
 
     # Build the main scheduler over the post-warmup epochs
     main_epochs = max(1, epochs - warmup_epochs)
@@ -1105,9 +1176,8 @@ def _create_scheduler(
     if warmup_epochs <= 0:
         return main_scheduler
 
-    # Linear warmup: ramp from 1/10th of base LR to full LR over warmup_epochs
     warmup_scheduler = torch.optim.lr_scheduler.LinearLR(
-        optimizer, start_factor=0.1, end_factor=1.0, total_iters=warmup_epochs
+        optimizer, start_factor=WARMUP_START_FACTOR, end_factor=1.0, total_iters=warmup_epochs
     )
 
     return torch.optim.lr_scheduler.SequentialLR(

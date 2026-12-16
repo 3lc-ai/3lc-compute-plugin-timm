@@ -122,7 +122,6 @@ class Plan:
             work = trainer.collect if self.request.mode == "collect" else trainer.train
             outcome = work(self, run_name, ctx.project_root_url, report.callbacks)
         except Exception as error:
-            logger.exception("%s failed", self.doing)
             if report.run is not None:
                 ctx.output("summary", self.summary(report, failed=True))
             if isinstance(error, JobFailed):

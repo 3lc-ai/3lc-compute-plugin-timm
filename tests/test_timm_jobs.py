@@ -289,7 +289,7 @@ def test_a_0_2_6_body_is_refused_and_its_preset_stays_as_it_was(harness: PluginH
 
     assert events[-1] == {
         "event": "error",
-        "message": "train_table_url: Field required\nproject_config: Extra inputs are not permitted",
+        "message": "This page is from an earlier version of timm: reload it",
         "job_id": "job-1",
     }
     assert trainer.calls == []

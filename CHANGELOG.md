@@ -86,8 +86,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   such tag for (a `hf-hub:` or `local-dir:` model passes); an Image Size other than the one a fixed-size
   model takes; fewer rows to train on than one batch; a Project other than the one the job was started for.
 - **A start carries the form, flat, by the job's names.** 0.2.0 to 0.2.4's pages sent only the selected
-  preset's id, and 0.2.6's page sent the form nested under `project_config`; both are refused. A job one
-  of them queued before the update fails: start it again from the page.
+  preset's id, and 0.2.6's page sent the form nested under `project_config`; both are refused, 0.2.6's with
+  "This page is from an earlier version of timm: reload it". A job one of them queued before the update
+  fails: start it again from the page.
 - **An empty Image Size is the model's own input size.** The job failed on an empty one.
 - **The job's card says what it runs.** Its title names the preset, the run, the model and Collect, in the
   queue from the moment it is queued from the page; a metric card follows each loss, accuracy and learning

@@ -8,7 +8,7 @@ import contextlib
 from collections.abc import Mapping
 from typing import Any, ClassVar, Literal, get_args
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from tlc_plugin_sdk.request import START_ONLY, WHEN, RunRequest, is_host_key
 from tlc_plugin_sdk.shared.tables import table_label
 
@@ -17,6 +17,8 @@ from tlc_plugin_timm.config_store import PRESET_ID
 Mode = Literal["train", "collect"]
 #: What a start without a model is refused with.
 NO_MODEL = "Name a timm model: pick one from the list, or name a Hugging Face Hub model (hf-hub:…)"
+#: What a start from 0.2.6's page, left open across the update, is refused with.
+EARLIER_PAGE = "This page is from an earlier version of timm: reload it"
 #: A field only training uses: Collect runs the model once over the tables, and a body for it drops the field.
 TRAIN_ONLY: dict[str, Any] = {WHEN: {"mode": ["train"]}}
 #: The names the presets of timm's earlier pages give the request's fields.
@@ -193,6 +195,14 @@ class TimmRequest(RunRequest):
         "",
         description="The saved preset the page's form came from, whose last use the run records; leave it empty",
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _not_from_an_earlier_page(cls, data: object) -> object:
+        # 0.2.6's page sends its form nested under project_config, which no field of this one takes.
+        if isinstance(data, Mapping) and "project_config" in data:
+            raise ValueError(EARLIER_PAGE)
+        return data
 
     @field_validator("image_embeddings_dim", mode="before")
     @classmethod

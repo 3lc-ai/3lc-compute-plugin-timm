@@ -3,7 +3,7 @@
 """timm's own routes, as relative Litestar route handlers.
 
 Returned by ``TimmPlugin.get_route_handlers()`` and served by the plugin's own app under ``/api/plugins/timm/``: the
-model picker's list of timm's models and a model's details, and the preset bar's list, save and delete. Jobs, their
+Model field's list of timm's models and a model's details, and the preset bar's list, save and delete. Jobs, their
 check and their list are the host's. Handlers are ``def`` (Litestar runs them in a threadpool) because timm and the
 store block.
 """

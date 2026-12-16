@@ -9,9 +9,6 @@ import sys
 from typing import Any
 
 import pytest
-
-pytest.importorskip("tlc_plugin_sdk.request")
-
 from conftest import TRAIN, VAL, Table, Trainer
 from tlc_plugin_sdk.request import RequestProblems
 

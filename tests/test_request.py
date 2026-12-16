@@ -10,9 +10,6 @@ from pathlib import Path
 from typing import Any, get_args
 
 import pytest
-
-pytest.importorskip("tlc_plugin_sdk.request")
-
 from conftest import PARAMS_0_2_6, PLUGIN_DIR, ROOT, TRAIN, TRAIN_ONLY, VAL, page_body
 from tlc_plugin_sdk.mcp import request_tool, stale_tools
 from tlc_plugin_sdk.request import RequestProblems, validate_request

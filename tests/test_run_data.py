@@ -7,10 +7,6 @@ from __future__ import annotations
 import tomllib
 from pathlib import Path
 
-import pytest
-
-pytest.importorskip("tlc_plugin_sdk.request")
-
 from tlc_plugin_timm.request import TimmRequest
 
 PACKAGE = Path(__file__).resolve().parents[1] / "src" / "tlc_plugin_timm"

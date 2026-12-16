@@ -11,9 +11,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
-pytest.importorskip("tlc_plugin_sdk.request")
-
 from conftest import PARAMS_0_2_6, PLUGIN_DIR, TRAIN, VAL, Trainer
 from tlc_plugin_sdk.harness import PluginHarness
 from tlc_plugin_sdk.shared.config_store import PluginConfigStore

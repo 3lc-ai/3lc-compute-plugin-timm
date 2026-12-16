@@ -12,9 +12,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
-pytest.importorskip("tlc_plugin_sdk.page_harness")
-
 from conftest import PARAMS_0_2_6, PLUGIN_DIR, TRAIN, TRAIN_ONLY, VAL, Table, Trainer, page_body
 from tlc_plugin_sdk.harness import PluginHarness, request_page_problems
 from tlc_plugin_sdk.page_harness import PluginPage, open_page

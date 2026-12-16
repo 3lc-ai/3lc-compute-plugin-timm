@@ -6,6 +6,7 @@ refused."""
 
 from __future__ import annotations
 
+import logging
 import math
 import threading
 from pathlib import Path
@@ -417,7 +418,7 @@ def test_a_failure_in_training_fails_the_job_in_words_and_keeps_its_run_linked(
 
 
 def test_a_failure_carries_the_error_it_was_worded_from(
-    harness: PluginHarness, trainer: Trainer, tmp_path: Path
+    harness: PluginHarness, trainer: Trainer, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     # The worker can say that error's first line among the job's log lines, where the sentence may only say to try
     # again.
@@ -430,10 +431,13 @@ def test_a_failure_carries_the_error_it_was_worded_from(
             harness.plugin.run_job(ctx)
         return failed.value
 
+    caplog.set_level(logging.DEBUG)
     error = ValueError("a tensor of the wrong shape")
     failed = failed_with(error)
     assert str(failed) == "Training failed: try again, and see the Compute Service's log if it fails again"
     assert (failed.__context__, failed.__suppress_context__) == (error, False)
+    # The worker logs that error's traceback with the failure; the plugin logs none of its own.
+    assert not [record for record in caplog.records if record.name.startswith("tlc_plugin_timm") and record.exc_info]
 
     # The trainer's own sentence fails the job as it raised it, with its cause.
     mismatch = RuntimeError("Error(s) in loading state_dict for ResNet")

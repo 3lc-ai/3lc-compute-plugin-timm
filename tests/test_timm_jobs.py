@@ -6,6 +6,7 @@ refused."""
 
 from __future__ import annotations
 
+import math
 import threading
 from pathlib import Path
 from typing import Any
@@ -413,6 +414,30 @@ def test_a_failure_in_training_fails_the_job_in_words_and_keeps_its_run_linked(
     unreadable = "The checkpoint s3://models/gone.pt can't be read: check Pretrained Model URL"
     trainer.failure = JobFailed(unreadable)
     assert harness.run_job(_dispatched(FORM))[-1]["message"] == unreadable
+
+
+def test_a_training_whose_losses_diverged_ends_with_its_run_and_the_metrics_that_are_numbers(
+    harness: PluginHarness, trainer: Trainer
+) -> None:
+    # It trained to the end and kept its best model; JSON has no NaN or infinity, so the losses are left out of the
+    # run the job answers with and of its metric cards.
+    trainer.losses = (math.nan, math.inf)
+    events = harness.run_job(_dispatched(FORM))
+
+    assert events[-1] == {"event": "done", "status": "completed", "job_id": "job-1"}
+    assert _outputs(events, "run")[-1] == {
+        "url": RUN,
+        "name": "run-1",
+        "metrics": {"best_val_acc": 82.0, "best_epoch": 2},
+    }
+    assert {event["label"] for event in _of(events, "metric")} == {
+        "Validation accuracy (%)",
+        "Training accuracy (%)",
+        "Learning rate",
+    }
+    assert _outputs(events, "summary")[-1]["message"] == (
+        "Trained resnet18 on pets/train for 2 epochs: best validation accuracy 82.0% at epoch 2."
+    )
 
 
 def test_a_stopped_training_reports_its_run_and_says_it_was_cancelled(

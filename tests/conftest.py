@@ -238,6 +238,7 @@ class Trainer:
         project: The project of the default tables.
         between_batches: Called after each training batch, e.g. to stop the job part-way.
         failure: Raised by the trainer after its first batch.
+        losses: The training and validation losses each epoch ends with.
     """
 
     calls: list[dict[str, Any]] = field(default_factory=list)
@@ -248,6 +249,7 @@ class Trainer:
     project: str = "Pets"
     between_batches: Callable[[], None] | None = None
     failure: BaseException | None = None
+    losses: tuple[float, float] = (0.5, 0.6)
 
     def open_table(self, url: str) -> Table:
         if url.endswith("-gone"):
@@ -283,6 +285,7 @@ class Trainer:
         run = self._started("train", plan, run_name, root_url, callbacks)
         on_epoch, on_status, cancelled = callbacks["on_epoch"], callbacks["on_status"], callbacks["is_cancelled"]
         epochs = plan.request.epochs
+        train_loss, val_loss = self.losses
         on_status("Starting training...")
         for epoch in range(1, epochs + 1):
             for batch in (1, 2):
@@ -299,11 +302,17 @@ class Trainer:
             on_epoch(
                 epoch,
                 epochs,
-                {"train_loss": 0.5, "val_loss": 0.6, "val_acc": 80.0 + epoch, "train_acc": 85.0, "lr": 0.001},
+                {
+                    "train_loss": train_loss,
+                    "val_loss": val_loss,
+                    "val_acc": 80.0 + epoch,
+                    "train_acc": 85.0,
+                    "lr": 0.001,
+                },
             )
         on_status(f"Collecting per-sample metrics (epoch {epochs})...")
         best = {"best_val_acc": 80.0 + epochs, "best_epoch": epochs}
-        return Outcome(run, {**best, "train_loss": 0.5, "val_loss": 0.6})
+        return Outcome(run, {**best, "train_loss": train_loss, "val_loss": val_loss})
 
     def collect(self, plan: Any, run_name: str, root_url: str, callbacks: dict[str, Any]) -> Any:
         """Collect as the trainer reports it: the run, one pass over the tables, then the run completed."""

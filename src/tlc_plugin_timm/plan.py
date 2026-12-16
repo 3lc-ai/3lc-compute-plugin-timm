@@ -135,14 +135,15 @@ class Plan:
                 ctx.output("summary", self.summary(report, stopped=True))
             return
         ctx.progress(percent=100.0, label="Done")
+        metrics = _finite(outcome.metrics)
         if report.run is not None:
             try:
                 report.run.set_parameters({"3LC/form": self.form()})
             except Exception:
                 logger.warning("Could not record the request on the run", exc_info=True)
             url = str(report.run.url)
-            ctx.output("run", TimmRun(url=url, name=name_of(url), metrics=outcome.metrics))
-        ctx.output("summary", self.summary(report, outcome.metrics))
+            ctx.output("run", TimmRun(url=url, name=name_of(url), metrics=metrics))
+        ctx.output("summary", self.summary(report, metrics))
 
     def form(self) -> dict[str, Any]:
         """The request the job ran, as the run records it: the fields its mode uses, on the tables' revisions."""
@@ -193,6 +194,16 @@ class Plan:
                     )
                 message += "."
         return {"message": message, "details": {**self.facts(), **details}}
+
+
+def _finite(metrics: dict[str, Any]) -> dict[str, int | float]:
+    """The numbers among ``metrics`` that JSON carries: a training that diverged reports NaN or infinite losses,
+    which a job's outputs and metric cards can't hold."""
+    return {
+        name: value
+        for name, value in metrics.items()
+        if isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+    }
 
 
 def load_timm() -> ModuleType:
@@ -421,9 +432,8 @@ class _Report:
             self._epoch_times.append(now - self._epoch_started)
             self._epoch_started = now
             self.epochs = epoch
-            for name, value in metrics.items():
-                if isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value):
-                    self.ctx.metric(METRIC_LABELS.get(name, name), round(float(value), METRIC_DECIMALS))
+            for name, value in _finite(metrics).items():
+                self.ctx.metric(METRIC_LABELS.get(name, name), round(float(value), METRIC_DECIMALS))
         timing = self._timing(epoch, total)
         # The bar follows the training batches; validation counts its own batches from 0 to 1, so it holds the bar
         # at the epoch's end and names itself in the label.

@@ -129,8 +129,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Manual builds publish only to private CloudRepo when explicitly requested.
 - Runs are created under the project root the job carries (`ctx.project_root_url`), not the worker's
   configured root.
-- A failed run's traceback is in the Compute Service's log once: the plugin SDK's worker logs it with the
-  failure, and the job no longer logs it a second time.
 
 ### Removed
 

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from litestar import Request, Response, get, post
+from litestar import get, post
 from litestar.exceptions import ValidationException
 from litestar.params import FromPath
 
@@ -73,10 +73,8 @@ def get_route_handlers() -> list[BaseRouteHandler]:
     """Build timm's custom route handlers (fresh per call, for per-app registration)."""
 
     @get("/models", sync_to_thread=True)
-    def list_models_route(request: Request[Any, Any, Any]) -> list[dict[str, Any]]:
-        pretrained_param = request.query_params.get("pretrained", "true")
-        pretrained = pretrained_param.lower() != "false"
-        return list_models(pretrained_only=pretrained)
+    def list_models_route() -> list[dict[str, Any]]:
+        return list_models()
 
     @get("/models/{name:str}/info", sync_to_thread=True)
     def model_info(name: FromPath[str]) -> dict[str, Any]:
@@ -102,13 +100,6 @@ def get_route_handlers() -> list[BaseRouteHandler]:
         config = config_store().save_config(config)
         return {"id": config.id, "created": config.created}
 
-    @get("/configs/{config_id:str}", sync_to_thread=True)
-    def get_config(config_id: FromPath[str]) -> Response[dict[str, Any]]:
-        existing = config_store().get_config(config_id)
-        if not existing:
-            return Response({"error": "Not found"}, status_code=404)
-        return Response(_config_to_dict(existing))
-
     @post("/configs/{config_id:str}/delete", status_code=200, sync_to_thread=True)
     def delete_config(config_id: FromPath[str]) -> dict[str, Any]:
         if config_store().delete_config(config_id):
@@ -121,6 +112,5 @@ def get_route_handlers() -> list[BaseRouteHandler]:
         detect_task_route,
         list_configs,
         save_config,
-        get_config,
         delete_config,
     ]

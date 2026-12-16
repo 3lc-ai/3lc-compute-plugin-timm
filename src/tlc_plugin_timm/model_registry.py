@@ -9,7 +9,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-# Cached model list (populated on first call)
+# The model list, kept once timm has listed it; a failed listing is asked again on the next call.
 _models_cache: list[dict[str, Any]] | None = None
 
 # Popular model prefixes — matched against model name before the '.' dataset suffix.
@@ -72,11 +72,12 @@ def _extract_family(name: str) -> str:
     return parts[0] if parts else name
 
 
-def list_models(pretrained_only: bool = True) -> list[dict[str, Any]]:
-    """List available timm models, grouped by family.
+def list_models() -> list[dict[str, Any]]:
+    """List the timm models that have pretrained weights.
 
     Returns:
-        List of dicts with name, family, popular, pretrained fields.
+        List of dicts with name, family and popular fields, and image_size, num_classes and dataset where the
+        model's pretrained config gives them.
 
     """
     global _models_cache
@@ -87,15 +88,13 @@ def list_models(pretrained_only: bool = True) -> list[dict[str, Any]]:
     try:
         import timm
 
-        names = timm.list_models(pretrained=pretrained_only)
+        names = timm.list_models(pretrained=True)
     except ImportError:
         logger.warning("timm not installed — model list will be empty")
-        _models_cache = []
-        return _models_cache
+        return []
     except Exception:
         logger.exception("Failed to list timm models")
-        _models_cache = []
-        return _models_cache
+        return []
 
     popular_set = set(_POPULAR_PREFIXES)
     models: list[dict[str, Any]] = []
@@ -106,7 +105,6 @@ def list_models(pretrained_only: bool = True) -> list[dict[str, Any]]:
             "name": name,
             "family": _extract_family(name),
             "popular": base in popular_set,
-            "pretrained": True,
         }
 
         # Enrich with pretrained config metadata (fast dict lookup, no model instantiation)

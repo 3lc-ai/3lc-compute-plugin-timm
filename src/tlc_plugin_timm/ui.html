@@ -112,7 +112,7 @@
         <div class="form-group">
           <label class="form-label" for="tm-val-url">Validation table <span class="text-muted">(optional — uses train table if empty)</span></label>
           <tlc-table-field id="tm-val-url" placeholder="Paste URL or click Browse…"></tlc-table-field>
-          <div class="form-help">Optional validation set for tracking accuracy during training. If empty, a split of the train table is used.</div>
+          <div class="form-help">Optional validation set for tracking accuracy during training. Leave empty to validate on the training table.</div>
         </div>
 
         </div><!-- /plugin-table-pair -->
@@ -160,7 +160,8 @@
             <div class="tm-model-search">
               <input type="text" id="tm-model-search" class="form-control" required
                      placeholder="Search models (e.g. resnet50, vit)..."
-                     oninput="tmFilterModels()" onfocus="tmOpenModelDropdown()" autocomplete="off">
+                     oninput="tmFilterModels()" onfocus="tmOpenModelDropdown()" onchange="tmOnModelTyped()"
+                     autocomplete="off">
               <div id="tm-model-dropdown" class="tm-model-dropdown"></div>
             </div>
             <div id="tm-model-info" class="text-sm text-muted" style="margin-top:3px"></div>
@@ -397,16 +398,6 @@
           <div id="tm-current-metrics" class="tm-metrics"></div>
         </div>
         <div id="tm-no-current" class="text-sm text-muted">No active job.</div>
-
-        <div id="tm-queue-section" style="display:none;margin-top:14px">
-          <div class="text-sm" style="font-weight:600;margin-bottom:6px">Pending</div>
-          <div id="tm-queue-list"></div>
-        </div>
-
-        <div id="tm-completed-section" style="display:none;margin-top:14px">
-          <div class="text-sm" style="font-weight:600;margin-bottom:6px">Recent</div>
-          <div id="tm-completed-list"></div>
-        </div>
       </div>
     </div>
 
@@ -433,6 +424,7 @@ var _tmInitialParams = null;    // the parameter fields as the page loaded: Defa
 var tmModelsCache = null;       // [{name, family, popular}]
 var tmModelsLoading = false;
 var tmModelsLoadError = false;
+var tmModelInfoAsked = 0;        // the latest model whose info was asked; older answers are dropped
 var tmDetectedTask = null;
 var tmDetectedImageCol = "";
 var tmDetectedLabelCol = "";
@@ -544,10 +536,6 @@ function tmInitSocket() {
       document.getElementById("tm-epoch-bar").style.width = "100%";
       document.getElementById("tm-pct-label").textContent = "";
     }
-  });
-
-  tmSocket.on("queue_update", function(data) {
-    tmRenderQueue(data);
   });
 }
 
@@ -678,7 +666,7 @@ function tmSetMode(mode) {
   tmGate();
 }
 
-// ── Start: disabled until it can run, saying why (PBI 19074) ──
+// ── Start: disabled until it can run, saying why ──
 // Start's label follows the mode; the reasons name it as the button shows it.
 function tmStartLabel() {
   return tmCurrentMode === "collect" ? "Start Collection" : "Start timm Training";
@@ -887,20 +875,34 @@ function tmSelectModel(name) {
   document.getElementById("tm-model-search").value = name;
   document.getElementById("tm-model-dropdown").classList.remove("open");
   tmGate();  // the name was set in code
+  return _tmShowModelInfo(name);
+}
 
-  // Fetch model info for image size
+// A name typed rather than picked, as the field is left. The dropdown stays as it is: leaving the field to
+// click one of its models picks that model next.
+function tmOnModelTyped() {
+  _tmShowModelInfo(document.getElementById("tm-model-search").value.trim());
+}
+
+// The model's info line, and its input size as the Image Size.
+function _tmShowModelInfo(name) {
+  var asked = ++tmModelInfoAsked;
+  var line = document.getElementById("tm-model-info");
+  line.textContent = "";
+  if (!name) return Promise.resolve();
   return _tmFetchJson("/api/plugins/timm/models/" + encodeURIComponent(name) + "/info")
     .then(function(info) {
+      if (asked !== tmModelInfoAsked) return;
       if (info.error) {
-        document.getElementById("tm-model-info").textContent = "Error: " + info.error;
+        line.textContent = "Error: " + info.error;
         return;
       }
-      document.getElementById("tm-model-info").textContent =
+      line.textContent =
         info.num_params_m + "M params · " + info.image_size + "px · " + info.num_features + "d embeddings";
       document.getElementById("tm-imgsz").value = info.image_size || 224;
     })
     .catch(function(e) {
-      document.getElementById("tm-model-info").textContent = "Error: " + e;
+      if (asked === tmModelInfoAsked) line.textContent = "Error: " + e;
     });
 }
 
@@ -1003,7 +1005,7 @@ function tmApplyFormData(values, resolvedTable) {
     if (read !== _tmTableRead) return;
     if (model) return tmSelectModel(model);
     document.getElementById("tm-model-search").value = "";
-    document.getElementById("tm-model-info").textContent = "";
+    return _tmShowModelInfo("");
   }).then(function() {
     if (read !== _tmTableRead) return;
     // The model's info sets the image size; the preset's parameters come after, so they win.
@@ -1204,7 +1206,6 @@ function tmStopCurrentJob() {
     pluginId: 'timm',
     onDone: function(result) {
       tmLog(result.deleted ? "Job stopped and run deleted." : "Job stopped.");
-      tmLoadQueue();
     }
   });
 }
@@ -1232,14 +1233,6 @@ function _tmNotStartedMessage(resp) {
   return "Job was not started (status: " + state + ").";
 }
 
-// ── Queue Rendering ──────────────────────────────────────────
-function tmLoadQueue() {
-  // The per-plugin /queue endpoint was removed in the run_job migration; the
-  // generic Queue & Progress panel (host) now owns queue + cancel. Live training
-  // updates still arrive via the epoch_progress / job_status socket handlers.
-  // No-op kept so the existing call sites stay valid.
-}
-
 // Build a human label for the current-job panel from the submitted form data.
 function _tmJobLabel(data) {
   var modeLabel = data.mode === "collect" ? "Collect" : "Train";
@@ -1247,10 +1240,8 @@ function _tmJobLabel(data) {
   return name + " (" + (data.model_name || "timm") + " · " + modeLabel + ")";
 }
 
-// Reveal the current-job panel. The backend no longer emits the legacy
-// queue_update event (removed in the run_job migration), so the live
-// epoch_progress / job_status socket handlers drive visibility instead — every
-// one of those events carries data.job_id.
+// Reveal the current-job panel: Start and the epoch_progress / job_status socket handlers call it, and each of
+// those events carries data.job_id.
 function tmShowCurrentJob(jobId, label) {
   if (jobId) { _tmCurrentJobId = jobId; }
   var currentDiv = document.getElementById("tm-current-job");
@@ -1294,130 +1285,6 @@ function tmFinishCurrentJob(status, job) {
   }
   _tmRenderLiveBanner(job.status ? job : { status: status });
   _tmCurrentJobId = null;
-}
-
-function tmRenderQueue(data) {
-  var currentDiv = document.getElementById("tm-current-job");
-  var noCurrentDiv = document.getElementById("tm-no-current");
-  var stopBtn = document.getElementById("tm-stop-btn");
-
-  if (data.current) {
-    currentDiv.style.display = "block";
-    noCurrentDiv.style.display = "none";
-    _tmCurrentJobId = data.current.id;
-    var modeLabel = data.current.mode === "collect" ? "Collect" : "Train";
-    document.getElementById("tm-current-label").textContent =
-      (data.current.tlc_run_name || data.current.config_name || "Job") + " (" + data.current.model_name + " · " + modeLabel + ")";
-    var statusEl = document.getElementById("tm-current-status");
-    statusEl.textContent = data.current.status;
-    statusEl.className = "tm-queue-status plugin-status-" + data.current.status;
-    stopBtn.style.display = data.current.status === "running" ? "inline-block" : "none";
-    // Populate progress bar / epoch info from HTTP data so it's correct on page load
-    // (SocketIO epoch_progress will keep it live afterwards)
-    var p = data.current.progress || {};
-    if (p.epoch && p.total_epochs) {
-      var m = p.metrics || {};
-      var batch = m.batch || 0;
-      var totalBatches = m.total_batches || 0;
-      var phase = m.phase || "";
-      var epochFraction = totalBatches > 0 ? (batch / totalBatches) : 1;
-      var overallPct = Math.min(((p.epoch - 1 + epochFraction) / p.total_epochs) * 100, 100);
-      document.getElementById("tm-epoch-bar").style.width = overallPct.toFixed(1) + "%";
-      document.getElementById("tm-pct-label").textContent = Math.round(overallPct) + "%";
-      if (batch && totalBatches && phase) {
-        var phaseLabel = phase === "val" ? "Val" : "Train";
-        document.getElementById("tm-epoch-label").textContent =
-          "Epoch " + p.epoch + "/" + p.total_epochs + " · " + phaseLabel + " batch " + batch + "/" + totalBatches;
-      } else {
-        document.getElementById("tm-epoch-label").textContent = "Epoch " + p.epoch + "/" + p.total_epochs;
-      }
-      var timing = p.timing || {};
-      var parts = [];
-      if (timing.elapsed_s !== undefined) parts.push("Elapsed: " + _tmFmtDuration(timing.elapsed_s));
-      if (timing.eta_s !== undefined) parts.push("ETA: " + _tmFmtDuration(timing.eta_s));
-      if (timing.avg_epoch_s !== undefined) parts.push("Per epoch: " + _tmFmtDuration(timing.avg_epoch_s));
-      document.getElementById("tm-timing").innerHTML = parts.join(' &nbsp;|&nbsp; ');
-      tmRenderMetrics(m);
-    } else if (p.collecting_status) {
-      document.getElementById("tm-epoch-label").textContent = "Collecting metrics";
-      document.getElementById("tm-epoch-bar").style.width = "100%";
-      document.getElementById("tm-pct-label").textContent = "";
-    }
-    // Show "View Run" link if run_url is available (even while running)
-    var runLinkEl = document.getElementById("tm-current-run-link");
-    if (runLinkEl) {
-      if (data.current.tlc_project_name) {
-        runLinkEl.href = "/projects/" + encodeURIComponent(data.current.tlc_project_name);
-        runLinkEl.style.display = "inline";
-      } else {
-        runLinkEl.style.display = "none";
-      }
-    }
-  } else {
-    currentDiv.style.display = "none";
-    noCurrentDiv.style.display = "block";
-    _tmCurrentJobId = null;
-    stopBtn.style.display = "none";
-  }
-
-  // Queued + completed rendering follows same pattern as YOLO
-  var queueSection = document.getElementById("tm-queue-section");
-  var queueList = document.getElementById("tm-queue-list");
-  if (data.queued && data.queued.length > 0) {
-    queueSection.style.display = "block";
-    queueList.innerHTML = "";
-    data.queued.forEach(function(j) {
-      var item = document.createElement("div");
-      item.className = "tm-queue-item";
-      item.innerHTML = '<span class="tm-queue-status plugin-status-queued">queued</span>' +
-        '<span style="flex:1">' + _esc(j.tlc_run_name || j.config_name) + '</span>' +
-        '<button class="btn btn-ghost btn-sm" onclick="tmCancelJob(\'' + j.id + '\')" style="color:var(--danger-color)">Cancel</button>';
-      queueList.appendChild(item);
-    });
-  } else {
-    queueSection.style.display = "none";
-  }
-
-  var completedSection = document.getElementById("tm-completed-section");
-  var completedList = document.getElementById("tm-completed-list");
-  if (data.completed && data.completed.length > 0) {
-    completedSection.style.display = "block";
-    completedList.innerHTML = "";
-    data.completed.slice().reverse().forEach(function(j) {
-      var item = document.createElement("div");
-      item.className = "tm-queue-item";
-      var statusClass = j.status === "completed" ? "plugin-status-completed" :
-                        j.status === "failed" ? "plugin-status-failed" : "plugin-status-" + j.status;
-      var runLink = "";
-      if (j.tlc_project_name) {
-        runLink = ' <a class="btn btn-sm btn-secondary" href="/projects/' + encodeURIComponent(j.tlc_project_name) +
-                  '">Open</a>';
-      }
-      var errorMsg = j.error ? '<div style="font-size:10px;color:var(--danger-color);margin-top:2px">' + _esc(j.error) + '</div>' : "";
-      // Show key metrics for completed jobs
-      var metricsHtml = "";
-      var pm = (j.progress || {}).metrics || {};
-      if (j.status === "completed" && pm.val_acc !== undefined) {
-        metricsHtml = '<span class="text-sm text-muted" style="white-space:nowrap">' +
-          'val_acc ' + Number(pm.val_acc).toFixed(1) + '%' +
-          (pm.val_loss !== undefined ? ' · loss ' + Number(pm.val_loss).toFixed(3) : '') + '</span>';
-      }
-      item.innerHTML =
-        '<span class="tm-queue-status ' + statusClass + '">' + j.status + '</span>' +
-        '<span style="flex:1;min-width:0"><span style="font-size:11px">' + _esc(j.tlc_run_name || j.config_name) +
-        '</span> <span class="text-muted" style="font-size:10px">(' + _esc(j.model_name) + ')</span>' +
-        runLink + errorMsg + '</span>' + metricsHtml;
-      completedList.appendChild(item);
-    });
-  } else {
-    completedSection.style.display = "none";
-  }
-}
-
-function tmCancelJob(jobId) {
-  _tmPost("/api/plugins/jobs/" + jobId + "/cancel", {})
-    .then(function(r) { if (r.cancelled) tmLog("Job cancelled."); })
-    .catch(function(e) { tmLog("Cancel error: " + e); });
 }
 
 // ── Metrics Rendering ────────────────────────────────────────
@@ -1474,8 +1341,7 @@ function _tmBindAutoSave() {
 
 // ── Data Source Init ──────────────────────────────────────────
 // The SDK's shared data-source picker for the pretrained checkpoint: the rendered
-// text input keeps the id "tm-pretrained-url", so config save/restore reads and
-// writes it exactly as before.
+// text input has the id "tm-pretrained-url", which presets save and restore.
 (function() {
   document.getElementById("tm-pretrained-ds").innerHTML = _tlcDataSourceHtml("tm-pretrained-url", {
     placeholder: "Path to .pt checkpoint (leave empty for ImageNet pretrained)",
@@ -1494,7 +1360,6 @@ function _tmBindAutoSave() {
   tmInitSocket();
   _tmSeedFromHost();
   tmLoadModels();
-  tmLoadQueue();
   _tmBindAutoSave();
 
   // Start fresh for external inputs, or resume a draft when opened without them.

@@ -141,8 +141,8 @@ def train(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, A
     label_column = params.get("_label_column", "label")
     task_type = params.get("_task_type", "classification")
 
-    embeddings_dim = int(params.get("image_embeddings_dim", params.get("embeddings_dim", 2)))
-    embeddings_reducer = params.get("image_embeddings_reducer", params.get("embeddings_reducer", "umap"))
+    embeddings_dim = int(params.get("image_embeddings_dim", 2))
+    embeddings_reducer = params.get("image_embeddings_reducer", "umap")
     write_full_embeddings = _to_bool(params.get("write_full_embeddings", False))
     collect_loss = _to_bool(params.get("collect_loss", True))
     sampling_weights = _to_bool(params.get("sampling_weights", False))
@@ -311,7 +311,7 @@ def train(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, A
     on_status(f"Optimizer: {optimizer_name}, lr={lr}, weight_decay={weight_decay}")
 
     # ── Scheduler ──
-    scheduler = _create_scheduler(optimizer, scheduler_name, epochs, warmup_epochs, len(train_loader))
+    scheduler = _create_scheduler(optimizer, scheduler_name, epochs, warmup_epochs)
     on_status(f"Scheduler: {scheduler_name}, warmup={warmup_epochs}")
 
     # ── Loss ──
@@ -328,7 +328,7 @@ def train(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, A
                 cutmix_alpha=cutmix_alpha,
                 num_classes=num_classes,
             )
-            criterion = nn.CrossEntropyLoss() if mixup_fn is None else nn.CrossEntropyLoss(label_smoothing=0.1)
+            criterion = nn.CrossEntropyLoss(label_smoothing=0.1)
             on_status(f"Mixup: alpha={mixup_alpha}, CutMix: alpha={cutmix_alpha}")
         except Exception as e:
             on_status(f"Warning: could not create Mixup: {e}")
@@ -372,9 +372,7 @@ def train(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, A
             device=device,
             batch_size=batch_size,
             num_workers=num_workers,
-            image_column=image_column,
             label_column=label_column,
-            val_transform=val_transform,
             embeddings_dim=embeddings_dim,
             embeddings_reducer=embeddings_reducer,
             write_full_embeddings=write_full_embeddings,
@@ -518,8 +516,9 @@ def train(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str, A
             except Exception:
                 pass
 
-        # Track best model
-        if val_acc > best_val_acc:
+        # The best epoch is the first with the highest validation accuracy, 0% included, so every run that
+        # validates an epoch keeps a model.
+        if best_model_state is None or val_acc > best_val_acc:
             best_val_acc = val_acc
             best_model_state = {k: v.cpu().clone() for k, v in model.state_dict().items()}
             best_epoch = epoch
@@ -680,8 +679,8 @@ def collect(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str,
     project_name = params.get("_project_name", "").strip() or None
     project_root_url = params.get("_project_root_url", "").strip() or None
     run_name = params.get("_run_name", "").strip() or None
-    embeddings_dim = int(params.get("image_embeddings_dim", params.get("embeddings_dim", 2)))
-    embeddings_reducer = params.get("image_embeddings_reducer", params.get("embeddings_reducer", "umap"))
+    embeddings_dim = int(params.get("image_embeddings_dim", 2))
+    embeddings_reducer = params.get("image_embeddings_reducer", "umap")
     write_full_embeddings = _to_bool(params.get("write_full_embeddings", False))
     collect_loss = _to_bool(params.get("collect_loss", True))
     collection_val_only = _to_bool(params.get("collection_val_only", False))
@@ -771,9 +770,7 @@ def collect(tables: dict[str, str], params: dict[str, Any], callbacks: dict[str,
         device=device,
         batch_size=batch_size,
         num_workers=num_workers,
-        image_column=image_column,
         label_column=label_column,
-        val_transform=val_transform,
         embeddings_dim=embeddings_dim,
         embeddings_reducer=embeddings_reducer,
         write_full_embeddings=write_full_embeddings,
@@ -809,9 +806,7 @@ def _collect_metrics(
     device: torch.device,
     batch_size: int,
     num_workers: int,
-    image_column: str,
     label_column: str,
-    val_transform: Any,
     embeddings_dim: int,
     embeddings_reducer: str,
     write_full_embeddings: bool,
@@ -833,9 +828,7 @@ def _collect_metrics(
         device: Torch device.
         batch_size: Batch size for inference.
         num_workers: DataLoader workers.
-        image_column: Image column name.
-        label_column: Label column name.
-        val_transform: Validation transform (for re-mapping if needed).
+        label_column: Label column, whose schema the predicted column copies.
         embeddings_dim: Target embedding dimensionality (0=disabled, 2, 3).
         embeddings_reducer: Reducer algorithm ('umap' or 'pacmap').
         write_full_embeddings: If True, also write the full (unreduced) embeddings as a metric.
@@ -1143,7 +1136,6 @@ def _create_scheduler(
     name: str,
     epochs: int,
     warmup_epochs: int,
-    steps_per_epoch: int,
 ) -> Any:
     """Create a learning rate scheduler with optional linear warmup.
 
@@ -1152,7 +1144,6 @@ def _create_scheduler(
         name: Scheduler name — "cosine", "step", or "plateau".
         epochs: Total training epochs.
         warmup_epochs: Number of warmup epochs (linear ramp from ~0 to base LR).
-        steps_per_epoch: Not used currently (schedulers step per-epoch).
 
     Returns:
         A scheduler stepped once per epoch: "plateau"'s with the epoch's validation loss.

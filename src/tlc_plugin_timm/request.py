@@ -65,6 +65,7 @@ class TimmRequest(RunRequest):
     tool: ClassVar[str] = "train_timm"
     tool_title: ClassVar[str] = "Train or collect with a timm image classifier"
     outputs: ClassVar[Mapping[str, Any]] = {"run": TimmRun}
+    run_field: ClassVar[str] = "run"
 
     train_table_url: str = Field(
         min_length=1, description="The 3LC table to train on, or to collect metrics on: images, and to train, classes"

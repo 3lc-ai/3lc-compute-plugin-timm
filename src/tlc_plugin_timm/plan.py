@@ -404,8 +404,7 @@ class _Report:
     def found(self, run: Any) -> None:
         """The trainer's run: the job's result and its ``run`` output, the first time it is seen.
 
-        The host names a job after the run its result opens, so the job then gives its title again, with the run's
-        name in it: the preset's name, the model and the mode stay on the job's card.
+        The result names the job again (the request's ``run_field``): its title with the run's name in it.
         """
         if run is None or (self.run is not None and str(self.run.url) == str(run.url)):
             return
@@ -413,8 +412,6 @@ class _Report:
         url = str(run.url)
         self.ctx.result(url)
         self.ctx.output("run", TimmRun(url=url, name=name_of(url)))
-        named = self.plan.request.model_copy(update={"run": name_of(url)})
-        self.ctx.output("title", named.title()[:200])
 
     def status(self, message: str) -> None:
         """A line of what the trainer is doing; collecting metrics is the progress's label at its end."""
